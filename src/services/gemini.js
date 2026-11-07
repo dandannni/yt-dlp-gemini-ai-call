@@ -46,6 +46,96 @@ export const AVAILABLE_MODELS = [
 ];
 
 /**
+ * Robust Twilio recording downloader with auto-retry and multi-format support
+ */
+export async function downloadTwilioRecording(recordingUrl) {
+    if (!recordingUrl) return null;
+    const authHeader = (CONFIG.TWILIO_ACCOUNT_SID && CONFIG.TWILIO_AUTH_TOKEN)
+        ? "Basic " + Buffer.from(`${CONFIG.TWILIO_ACCOUNT_SID}:${CONFIG.TWILIO_AUTH_TOKEN}`).toString("base64")
+        : null;
+
+    const urlsToTry = [
+        recordingUrl + ".mp3",
+        recordingUrl + ".wav",
+        recordingUrl
+    ];
+
+    for (let attempt = 1; attempt <= 4; attempt++) {
+        for (const url of urlsToTry) {
+            try {
+                const headers = authHeader ? { Authorization: authHeader } : {};
+                let res = await fetch(url, { headers });
+
+                // Fallback to unauthenticated if basic auth returns 401/403
+                if ((res.status === 401 || res.status === 403) && authHeader) {
+                    res = await fetch(url);
+                }
+
+                if (res.ok) {
+                    const buf = Buffer.from(await res.arrayBuffer());
+                    if (buf.length > 500) {
+                        const mimeType = url.endsWith(".wav") ? "audio/wav" : "audio/mp3";
+                        console.log(`[Twilio] 📥 Recording ready (${buf.length} bytes, ${mimeType}) on attempt ${attempt}`);
+                        return { base64: buf.toString("base64"), mimeType };
+                    }
+                }
+            } catch (e) {
+                console.warn(`[Twilio] ⚠️ Fetch error on ${url}:`, e.message);
+            }
+        }
+        if (attempt < 4) await new Promise(r => setTimeout(r, 600));
+    }
+    return null;
+}
+
+/**
+ * Direct speech-to-text transcription via Gemini 2.5 Flash / 2.0 Flash
+ * Transcribes any speech (questions, greetings, requests) in Hebrew or English without tool calling constraints
+ */
+export async function transcribeAudio(base64Audio, mimeType = "audio/mp3", preferredModel = "gemini-2.5-flash") {
+    if (!base64Audio || CONFIG.GEMINI_KEYS.length === 0) return null;
+
+    const cleanPreferred = (preferredModel && !preferredModel.includes("1.5")) ? preferredModel : "gemini-2.5-flash";
+    const modelsToTry = [cleanPreferred, "gemini-2.5-flash", "gemini-2.0-flash"];
+
+    const prompt = `You are an expert speech recognition system for phone calls.
+Listen to this audio recording and transcribe the user's speech word for word.
+Output ONLY the transcription in the exact language spoken.
+If the speaker speaks Hebrew, output Hebrew text.
+If the speaker speaks English, output English text.
+Do NOT translate. Do NOT answer the question. Do NOT add commentary, notes, or quotes.
+If the audio contains only silence, background noise, or no recognizable speech, reply with empty text.`;
+
+    for (const modelName of modelsToTry) {
+        for (let keyIdx = 0; keyIdx < CONFIG.GEMINI_KEYS.length; keyIdx++) {
+            const key = CONFIG.GEMINI_KEYS[keyIdx];
+            const genAI = new GoogleGenerativeAI(key);
+
+            try {
+                const model = genAI.getGenerativeModel({ model: modelName }, { apiVersion: "v1beta" });
+                const result = await model.generateContent([
+                    { inlineData: { mimeType, data: base64Audio } },
+                    prompt
+                ]);
+
+                const text = result.response.text()?.trim().replace(/["'`*]/g, "");
+                if (text && text.length > 0) {
+                    console.log(`[Gemini] 🎙️ Speech Transcribed via ${modelName} (Key #${keyIdx + 1}): "${text}"`);
+                    return text;
+                }
+            } catch (e) {
+                if (e.message.includes("429")) {
+                    console.warn(`[Gemini] ⚠️ 429 on transcription (Key #${keyIdx + 1}, ${modelName}), rotating...`);
+                    continue;
+                }
+                console.warn(`[Gemini] ⚠️ Transcription error (${modelName}):`, e.message.slice(0, 80));
+            }
+        }
+    }
+    return null;
+}
+
+/**
  * Direct Audio -> Intent + Query using Gemini Multimodal Function Calling
  * Rotates across all 3 configured Gemini API keys with multi-model fallback on 429
  */

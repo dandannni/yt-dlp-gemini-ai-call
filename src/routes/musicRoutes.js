@@ -4,7 +4,7 @@ import { CONFIG } from "../config.js";
 import { gatherPlayOrSay, playInterruptible, generateTTS } from "../services/tts.js";
 import { getPlayerSession } from "../services/player.js";
 import { searchAndDownloadMusic, musicQueue, normalizeMusicQuery } from "../services/music.js";
-import { analyzeAudioIntent } from "../services/gemini.js";
+import { analyzeAudioIntent, transcribeAudio, downloadTwilioRecording } from "../services/gemini.js";
 import {
     getUser,
     saveMusicHistory,
@@ -153,25 +153,9 @@ router.all("/process-search", async (req, res) => {
     }
 
     if (!query && recordingUrl) {
-        let base64Audio = null;
-        for (let attempt = 1; attempt <= 3; attempt++) {
-            try {
-                const authHeader = "Basic " + Buffer.from(`${CONFIG.TWILIO_ACCOUNT_SID}:${CONFIG.TWILIO_AUTH_TOKEN}`).toString("base64");
-                const fetchRes = await fetch(recordingUrl + ".mp3", { headers: { Authorization: authHeader } });
-                if (fetchRes.ok) {
-                    base64Audio = Buffer.from(await fetchRes.arrayBuffer()).toString("base64");
-                    break;
-                }
-            } catch (e) {
-                console.error(`[Music] ❌ Recording download attempt ${attempt} error:`, e.message);
-            }
-            if (attempt < 3) await new Promise(res => setTimeout(res, 500));
-        }
-
-        const intentData = base64Audio ? await analyzeAudioIntent(base64Audio, user.settings?.model) : null;
-        if (intentData && intentData.query) {
-            query = intentData.query;
-            isLong = intentData.intent === "music_long";
+        const recData = await downloadTwilioRecording(recordingUrl);
+        if (recData && recData.base64) {
+            query = await transcribeAudio(recData.base64, recData.mimeType, user.settings?.model);
         }
     }
 
@@ -180,12 +164,21 @@ router.all("/process-search", async (req, res) => {
     }
 
     if (!query) {
-        console.warn(`[Music] ⚠️ [Call: ${req.body.CallSid}] No speech recognized`);
-        const failMsg = isEn ? "Could not understand speech. Please try again." : "לא הצלחתי לזהות דיבור. אנא נסה שוב.";
-        await playInterruptible(r, failMsg, `${CONFIG.BASE_URL}/music/menu`, {
+        console.warn(`[Music] ⚠️ [Call: ${req.body.CallSid}] No speech recognized from recording`);
+        const retryPrompt = isEn 
+            ? "I didn't hear a song name. Say the song or artist after the beep, then press pound." 
+            : "לא שמעתי שם שיר. אמור את שם השיר או האמן לאחר הצפצוף, ולחץ סולמית.";
+        await playInterruptible(r, retryPrompt, `${CONFIG.BASE_URL}/music/menu`, {
             voice: isEn ? user.settings?.english_voice : user.settings?.hebrew_voice
         });
-        r.redirect(`${CONFIG.BASE_URL}/music/menu`);
+        r.record({
+            action: `${CONFIG.BASE_URL}/music/process-search`,
+            method: "POST",
+            maxLength: 45,
+            playBeep: true,
+            timeout: 30,
+            finishOnKey: "#"
+        });
         return res.type("text/xml").send(r.toString());
     }
 

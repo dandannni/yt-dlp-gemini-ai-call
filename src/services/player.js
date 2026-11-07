@@ -104,28 +104,30 @@ export async function handleStreamAudio(req, res) {
     res.setHeader("Transfer-Encoding", "chunked");
 
     let ffmpegArgs = [];
+    if (offset > 0) {
+        ffmpegArgs.push("-ss", offset.toString());
+    }
+
     if (localFilePath) {
-        if (offset > 0) {
-            ffmpegArgs.push("-ss", offset.toString());
-        }
         ffmpegArgs.push("-i", localFilePath);
     } else {
         ffmpegArgs.push(
             "-reconnect", "1",
             "-reconnect_streamed", "1",
             "-reconnect_delay_max", "5",
-            "-i", fileUrl
+            "-i", fileUrl.trim()
         );
-        if (offset > 0) {
-            ffmpegArgs.push("-ss", offset.toString());
-        }
     }
 
     if (volume !== 1.0) {
         ffmpegArgs.push("-filter:a", `volume=${volume}`);
     }
 
+    // -vn: ignore any embedded cover art / PNG / JPEG images
+    // -map 0:a:0: map exclusively the first audio track
     ffmpegArgs.push(
+        "-vn",
+        "-map", "0:a:0",
         "-c:a", "libmp3lame",
         "-q:a", "4",
         "-ac", "1",
@@ -137,7 +139,12 @@ export async function handleStreamAudio(req, res) {
     const child = spawn("ffmpeg", ffmpegArgs);
     child.stdout.pipe(res);
 
-    child.stderr.on("data", () => {}); // silence buffer diagnostics
+    child.stderr.on("data", (chunk) => {
+        const str = chunk.toString();
+        if (str.includes("Error") || str.includes("failed")) {
+            console.warn(`[Player] ⚠️ FFmpeg stderr: ${str.slice(0, 120)}`);
+        }
+    });
 
     req.on("close", () => {
         try {
