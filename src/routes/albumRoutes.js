@@ -124,19 +124,16 @@ function startTrackPlayback(callSid, trackObj, r, isEn, user, playlistContext = 
         playerState.playlist = playlistContext;
     }
 
-    // Check if pre-packaged on disk
+    // Instant pre-downloaded MP3 playback from MongoDB Atlas / Disk Cache
     if (file) {
-        const localCandidate = path.resolve("public/tracks", file);
-        if (fs.existsSync(localCandidate)) {
-            console.log(`[Albums] ג¡ [Call: ${callSid}] Instant disk playback for "${title}" -> ${file}`);
-            playerState.fileUrl = `${CONFIG.BASE_URL}/tracks/${file}`;
-            r.redirect(`${CONFIG.BASE_URL}/player-play`);
-            return;
-        }
+        console.log(`[Albums] ⚡ [Call: ${callSid}] Instant MP3 playback: "${title}" -> ${file}`);
+        playerState.fileUrl = `${CONFIG.BASE_URL}/audio/${file}`;
+        r.redirect(`${CONFIG.BASE_URL}/player-play`);
+        return;
     }
 
-    // Fallback to dynamic resolution
-    console.log(`[Albums] נ” [Call: ${callSid}] Dynamic resolution for "${title}"`);
+    // Dynamic resolution fallback
+    console.log(`[Albums] 🔍 [Call: ${callSid}] Dynamic resolution for "${title}"`);
     searchAndDownloadMusic(callSid, title);
     r.redirect(`${CONFIG.BASE_URL}/music/wait-loop`);
 }
