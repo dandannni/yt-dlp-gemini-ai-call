@@ -80,6 +80,8 @@ export const FEATURED_ALBUMS = [
         titleHe: "׳”׳©׳™׳¨׳™׳ ׳”׳׳•׳©׳׳¢׳™׳ ׳‘׳™׳•׳×׳¨ ׳‘׳¢׳•׳׳ ׳‘׳¡׳₪׳•׳˜׳™׳₪׳™׳™",
         artist: "Global Chart Toppers",
         tracks: [
+            { title: "David Guetta & Bebe Rexha - I'm Good (Blue)", file: "david_guetta_im_good_blue.mp3" },
+            { title: "The Chainsmokers ft Daya - Don't Let Me Down", file: "chainsmokers_dont_let_me_down.mp3" },
             { title: "Billie Eilish - Birds of a Feather", file: "billie_eilish_birds_of_a_feather.mp3" },
             { title: "Sabrina Carpenter - Espresso", file: "sabrina_carpenter_espresso.mp3" },
             { title: "The Weeknd - Blinding Lights", file: "the_weeknd_blinding_lights.mp3" },
@@ -90,6 +92,54 @@ export const FEATURED_ALBUMS = [
             { title: "Dua Lipa - Illusion", file: "dua_lipa_illusion.mp3" },
             { title: "Coldplay - Viva La Vida", file: "coldplay_viva_la_vida.mp3" },
             { title: "Harry Styles - As It Was", file: "harry_styles_as_it_was.mp3" }
+        ]
+    },
+    {
+        id: 6,
+        title: "Imagine Dragons Hits & Albums",
+        titleHe: "אימג'ין דראגונס - הלהיטים והאלבומים",
+        artist: "Imagine Dragons",
+        tracks: [
+            { title: "Imagine Dragons - Believer", file: "imagine_dragons_believer.mp3" },
+            { title: "Imagine Dragons - Radioactive", file: "imagine_dragons_radioactive.mp3" },
+            { title: "Imagine Dragons - Demons", file: "imagine_dragons_demons.mp3" },
+            { title: "Imagine Dragons - Bones", file: "imagine_dragons_bones.mp3" },
+            { title: "Imagine Dragons - Bad Liar", file: "imagine_dragons_bad_liar.mp3" },
+            { title: "Imagine Dragons - Thunder", file: "imagine_dragons_thunder.mp3" },
+            { title: "Imagine Dragons - Enemy", file: "imagine_dragons_enemy.mp3" },
+            { title: "Imagine Dragons - Natural", file: "imagine_dragons_natural.mp3" }
+        ]
+    },
+    {
+        id: 7,
+        title: "Ariana Grande Top Hits",
+        titleHe: "אריאנה גרנדה - הלהיטים הגדולים",
+        artist: "Ariana Grande",
+        tracks: [
+            { title: "Ariana Grande - 7 Rings", file: "ariana_grande_7_rings.mp3" },
+            { title: "Ariana Grande - Thank U, Next", file: "ariana_grande_thank_u_next.mp3" },
+            { title: "Ariana Grande - Side to Side", file: "ariana_grande_side_to_side.mp3" },
+            { title: "Ariana Grande - Positions", file: "ariana_grande_positions.mp3" },
+            { title: "Ariana Grande - Into You", file: "ariana_grande_into_you.mp3" },
+            { title: "Ariana Grande - Bang Bang", file: "ariana_grande_bang_bang.mp3" },
+            { title: "Ariana Grande - We Can't Be Friends", file: "ariana_grande_we_cant_be_friends.mp3" },
+            { title: "Ariana Grande - No Tears Left to Cry", file: "ariana_grande_no_tears_left_to_cry.mp3" }
+        ]
+    },
+    {
+        id: 8,
+        title: "Global EDM & Pop Anthems",
+        titleHe: "להיטי דאנס ופופ בינלאומיים",
+        artist: "World Top DJs & Pop Icons",
+        tracks: [
+            { title: "David Guetta & Bebe Rexha - I'm Good (Blue)", file: "david_guetta_im_good_blue.mp3" },
+            { title: "The Chainsmokers ft Daya - Don't Let Me Down", file: "chainsmokers_dont_let_me_down.mp3" },
+            { title: "The Chainsmokers ft Halsey - Closer", file: "chainsmokers_closer.mp3" },
+            { title: "Avicii - Wake Me Up", file: "avicii_wake_me_up.mp3" },
+            { title: "Marshmello & Bastille - Happier", file: "marshmello_happier.mp3" },
+            { title: "Calvin Harris - Summer", file: "calvin_harris_summer.mp3" },
+            { title: "DJ Snake ft Justin Bieber - Let Me Love You", file: "dj_snake_let_me_love_you.mp3" },
+            { title: "Clean Bandit ft Jess Glynne - Rather Be", file: "clean_bandit_rather_be.mp3" }
         ]
     }
 ];
@@ -150,8 +200,8 @@ router.all("/menu", async (req, res) => {
     console.log(`[Albums] נ’¿ [Call: ${req.body.CallSid}] Opening Albums & Playlists Menu`);
 
     const prompt = isEn
-        ? "Featured Albums. Press 1 for Dua Lipa, 2 for Taylor Swift, 3 for Valhalla Calling, 4 for Alan Walker, 5 for Spotify Global Top Hits, Star for main menu."
-        : "׳׳׳‘׳•׳׳™׳ ׳•׳׳”׳™׳˜׳™׳ ׳׳•׳‘׳™׳׳™׳: 1 ׳׳“׳•׳׳” ׳׳™׳₪׳”, 2 ׳׳˜׳™׳™׳׳•׳¨ ׳¡׳•׳•׳™׳₪׳˜, 3 ׳׳•׳׳׳”׳׳׳” ׳§׳•׳׳™׳ ׳’, 4 ׳׳׳׳ ׳•׳•׳§׳¨, 5 ׳׳׳”׳™׳˜׳™ ׳¡׳₪׳•׳˜׳™׳₪׳™׳™ ׳”׳¢׳•׳׳׳™׳™׳, ׳›׳•׳›׳‘׳™׳× ׳׳×׳₪׳¨׳™׳˜ ׳”׳¨׳׳©׳™.";
+        ? "Featured Albums. Press 1 for Dua Lipa, 2 for Taylor Swift, 3 for Valhalla Calling, 4 for Alan Walker, 5 for Spotify Top Hits, 6 for Imagine Dragons, 7 for Ariana Grande, 8 for EDM and Pop Anthems, Star for main menu."
+        : "אלבומים ולהיטים מובילים: 1 לדואה ליפה, 2 לטיילור סוויפט, 3 לואלהאלה קולינג, 4 לאלן ווקר, 5 ללהיטי ספוטיפיי, 6 לאימג'ין דראגונס, 7 לאריאנה גרנדה, 8 ללהיטי דאנס ופופ, כוכבית לתפריט הראשי.";
 
     await gatherPlayOrSay(
         r,
