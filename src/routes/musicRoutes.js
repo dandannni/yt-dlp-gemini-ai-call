@@ -154,27 +154,36 @@ router.all("/process-search", async (req, res) => {
 
     if (!query && recordingUrl) {
         let base64Audio = null;
-        for (let attempt = 1; attempt <= 3; attempt++) {
-            try {
-                let headers = {};
-                if (CONFIG.TWILIO_ACCOUNT_SID && CONFIG.TWILIO_AUTH_TOKEN) {
-                    headers["Authorization"] = "Basic " + Buffer.from(`${CONFIG.TWILIO_ACCOUNT_SID}:${CONFIG.TWILIO_AUTH_TOKEN}`).toString("base64");
-                }
-                let fetchRes = await fetch(recordingUrl + ".mp3", { headers });
-                if (!fetchRes.ok && (fetchRes.status === 401 || fetchRes.status === 403)) {
-                    fetchRes = await fetch(recordingUrl + ".mp3");
-                }
-                if (fetchRes.ok) {
-                    base64Audio = Buffer.from(await fetchRes.arrayBuffer()).toString("base64");
-                    break;
-                }
-            } catch (e) {
-                console.error(`[Music] ❌ Recording download attempt ${attempt} error:`, e.message);
-            }
-            if (attempt < 3) await new Promise(res => setTimeout(res, 600));
+        let audioMime = "audio/mp3";
+        const baseUri = recordingUrl.replace(/\.(mp3|wav)$/i, "");
+        const candidates = [`${baseUri}.wav`, `${baseUri}.mp3`, recordingUrl];
+
+        let headers = {};
+        if (CONFIG.TWILIO_ACCOUNT_SID && CONFIG.TWILIO_AUTH_TOKEN) {
+            headers["Authorization"] = "Basic " + Buffer.from(`${CONFIG.TWILIO_ACCOUNT_SID}:${CONFIG.TWILIO_AUTH_TOKEN}`).toString("base64");
         }
 
-        const intentData = base64Audio ? await analyzeAudioIntent(base64Audio, user.settings?.model) : null;
+        for (let attempt = 1; attempt <= 4 && !base64Audio; attempt++) {
+            for (const candidate of candidates) {
+                try {
+                    let fetchRes = await fetch(candidate, { headers });
+                    if (!fetchRes.ok && (fetchRes.status === 401 || fetchRes.status === 403)) {
+                        fetchRes = await fetch(candidate);
+                    }
+                    if (fetchRes.ok) {
+                        const buf = Buffer.from(await fetchRes.arrayBuffer());
+                        if (buf.length > 500) {
+                            base64Audio = buf.toString("base64");
+                            audioMime = candidate.endsWith(".wav") ? "audio/wav" : "audio/mp3";
+                            break;
+                        }
+                    }
+                } catch (e) {}
+            }
+            if (!base64Audio && attempt < 4) await new Promise(res => setTimeout(res, attempt * 400));
+        }
+
+        const intentData = base64Audio ? await analyzeAudioIntent(base64Audio, user.settings?.model, audioMime) : null;
         if (intentData && intentData.query) {
             query = intentData.query;
             isLong = intentData.intent === "music_long";

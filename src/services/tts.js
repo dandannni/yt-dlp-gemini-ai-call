@@ -11,8 +11,8 @@ export const VOICES = {
         Avri: "he-IL-AvriNeural"
     },
     ENGLISH: {
-        Christopher: "en-US-ChristopherNeural",
         Jenny: "en-US-JennyNeural",
+        Christopher: "en-US-ChristopherNeural",
         Guy: "en-US-GuyNeural"
     }
 };
@@ -25,7 +25,7 @@ export async function generateTTS(text, options = {}) {
     if (!cleanText) return null;
 
     const isHeb = isHebrewText(cleanText);
-    const voice = options.voice || (isHeb ? (options.hebrew_voice || VOICES.HEBREW.Hila) : (options.english_voice || VOICES.ENGLISH.Christopher));
+    const voice = options.voice || (isHeb ? (options.hebrew_voice || VOICES.HEBREW.Hila) : (options.english_voice || VOICES.ENGLISH.Jenny));
     const rate = options.rate || "+0%";
     const isDynamic = options.isDynamic || false;
 
@@ -111,7 +111,7 @@ export async function gatherPlayOrSay(r, text, actionUrl, numDigits = 1, timeout
         g.play(`${CONFIG.BASE_URL}/audio/${ttsFile}`);
     } else {
         const isHeb = isHebrewText(text);
-        g.say({ voice: isHeb ? "Polly.Avri" : "Polly.Matthew", language: isHeb ? "he-IL" : "en-US" }, text);
+        g.say({ voice: isHeb ? "Polly.Carmit" : "Polly.Joanna", language: isHeb ? "he-IL" : "en-US" }, text);
     }
     return g;
 }
@@ -133,7 +133,7 @@ export async function playInterruptible(r, text, actionUrl, userOptions = {}) {
         g.play(`${CONFIG.BASE_URL}/audio/${ttsFile}`);
     } else {
         const isHeb = isHebrewText(text);
-        g.say({ voice: isHeb ? "Polly.Avri" : "Polly.Matthew", language: isHeb ? "he-IL" : "en-US" }, text);
+        g.say({ voice: isHeb ? "Polly.Carmit" : "Polly.Joanna", language: isHeb ? "he-IL" : "en-US" }, text);
     }
     return g;
 }
@@ -147,7 +147,7 @@ export async function playMessage(r, text, userOptions = {}) {
         r.play(`${CONFIG.BASE_URL}/audio/${ttsFile}`);
     } else {
         const isHeb = isHebrewText(text);
-        r.say({ voice: isHeb ? "Polly.Avri" : "Polly.Matthew", language: isHeb ? "he-IL" : "en-US" }, text);
+        r.say({ voice: isHeb ? "Polly.Carmit" : "Polly.Joanna", language: isHeb ? "he-IL" : "en-US" }, text);
     }
 }
 
@@ -198,7 +198,7 @@ export async function warmupStaticPrompts() {
 
     for (const p of englishPrompts) {
         try {
-            await generateTTS(p, { isDynamic: false, voice: VOICES.ENGLISH.Christopher });
+            await generateTTS(p, { isDynamic: false, voice: VOICES.ENGLISH.Jenny });
         } catch (e) {}
     }
 

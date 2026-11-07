@@ -139,7 +139,7 @@ If the audio contains only silence, background noise, or no recognizable speech,
  * Direct Audio -> Intent + Query using Gemini Multimodal Function Calling
  * Rotates across all 3 configured Gemini API keys with multi-model fallback on 429
  */
-export async function analyzeAudioIntent(base64Audio, preferredModel = "gemini-2.5-flash") {
+export async function analyzeAudioIntent(base64Audio, preferredModel = "gemini-2.5-flash", mimeType = "audio/mp3") {
     if (CONFIG.GEMINI_KEYS.length === 0) {
         console.warn("[Gemini] ⚠️ No GEMINI_API_KEY configured!");
         return null;
@@ -168,7 +168,7 @@ export async function analyzeAudioIntent(base64Audio, preferredModel = "gemini-2
                 }, { apiVersion: "v1beta" });
 
                 const result = await model.generateContent([
-                    { inlineData: { mimeType: "audio/mp3", data: base64Audio } }
+                    { inlineData: { mimeType: mimeType || "audio/mp3", data: base64Audio } }
                 ]);
 
                 const call = result.response.functionCalls()?.[0];

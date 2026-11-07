@@ -160,27 +160,40 @@ router.all("/menu-action", async (req, res) => {
 
 async function downloadTwilioAudio(recordingUrl) {
     if (!recordingUrl) return null;
-    const url = recordingUrl.endsWith(".mp3") ? recordingUrl : `${recordingUrl}.mp3`;
-    for (let attempt = 1; attempt <= 3; attempt++) {
-        try {
-            let headers = {};
-            if (CONFIG.TWILIO_ACCOUNT_SID && CONFIG.TWILIO_AUTH_TOKEN) {
-                headers["Authorization"] = "Basic " + Buffer.from(`${CONFIG.TWILIO_ACCOUNT_SID}:${CONFIG.TWILIO_AUTH_TOKEN}`).toString("base64");
-            }
-            let res = await fetch(url, { headers });
-            if (!res.ok && (res.status === 401 || res.status === 403)) {
-                res = await fetch(url);
-            }
-            if (res.ok) {
-                const buf = Buffer.from(await res.arrayBuffer());
-                if (buf.length > 500) {
-                    return buf.toString("base64");
+    const baseUri = recordingUrl.replace(/\.(mp3|wav)$/i, "");
+    const candidateUrls = [
+        `${baseUri}.wav`,
+        `${baseUri}.mp3`,
+        recordingUrl
+    ];
+
+    let headers = {};
+    if (CONFIG.TWILIO_ACCOUNT_SID && CONFIG.TWILIO_AUTH_TOKEN) {
+        headers["Authorization"] = "Basic " + Buffer.from(`${CONFIG.TWILIO_ACCOUNT_SID}:${CONFIG.TWILIO_AUTH_TOKEN}`).toString("base64");
+    }
+
+    for (let attempt = 1; attempt <= 4; attempt++) {
+        for (const candidate of candidateUrls) {
+            try {
+                let res = await fetch(candidate, { headers });
+                if (!res.ok && (res.status === 401 || res.status === 403)) {
+                    res = await fetch(candidate);
                 }
+                if (res.ok) {
+                    const buf = Buffer.from(await res.arrayBuffer());
+                    if (buf.length > 500) {
+                        const isWav = candidate.endsWith(".wav");
+                        return {
+                            data: buf.toString("base64"),
+                            mimeType: isWav ? "audio/wav" : "audio/mp3"
+                        };
+                    }
+                }
+            } catch (e) {
+                // proceed to next candidate
             }
-        } catch (e) {
-            console.error(`[Chat] ❌ Download attempt ${attempt} error:`, e.message);
         }
-        if (attempt < 3) await new Promise(r => setTimeout(r, 600));
+        if (attempt < 4) await new Promise(r => setTimeout(r, attempt * 400));
     }
     return null;
 }
@@ -225,8 +238,8 @@ router.all("/process-speech", async (req, res) => {
 
     if (!queryText && recordingUrl) {
         console.log(`[Chat] 🎙️ [Call: ${req.body.CallSid}] Speech recording received: ${recordingUrl}`);
-        const base64Audio = await downloadTwilioAudio(recordingUrl);
-        intentData = base64Audio ? await analyzeAudioIntent(base64Audio, user.settings?.model) : null;
+        const audioPayload = await downloadTwilioAudio(recordingUrl);
+        intentData = audioPayload ? await analyzeAudioIntent(audioPayload.data, user.settings?.model, audioPayload.mimeType) : null;
         if (intentData && intentData.query) {
             queryText = intentData.query;
         }
@@ -284,7 +297,7 @@ router.all("/play-reply", async (req, res) => {
         g.play(`${CONFIG.BASE_URL}/audio/${session.pendingTtsFile}`);
     } else {
         const isHeb = !isEn;
-        g.say({ voice: isHeb ? "Polly.Avri" : "Polly.Matthew", language: isHeb ? "he-IL" : "en-US" }, session.pendingReplyText);
+        g.say({ voice: isHeb ? "Polly.Carmit" : "Polly.Joanna", language: isHeb ? "he-IL" : "en-US" }, session.pendingReplyText);
     }
 
     // Controls prompt
@@ -554,10 +567,10 @@ router.all("/settings-action", async (req, res) => {
     if (key === "1") {
         // Voice toggle
         if (isEn) {
-            const currentVoice = user.settings?.english_voice || VOICES.ENGLISH.Christopher;
-            const newVoice = currentVoice === VOICES.ENGLISH.Christopher ? VOICES.ENGLISH.Jenny : VOICES.ENGLISH.Christopher;
+            const currentVoice = user.settings?.english_voice || VOICES.ENGLISH.Jenny;
+            const newVoice = currentVoice === VOICES.ENGLISH.Jenny ? VOICES.ENGLISH.Christopher : VOICES.ENGLISH.Jenny;
             await updateUserSettings(caller, { english_voice: newVoice });
-            const name = newVoice === VOICES.ENGLISH.Christopher ? "Christopher" : "Jenny";
+            const name = newVoice === VOICES.ENGLISH.Jenny ? "Jenny" : "Christopher";
             console.log(`[Settings] Voice changed to ${name}`);
             await playInterruptible(r, `Voice set to ${name}.`, `${CONFIG.BASE_URL}/chat/settings`, { voice: newVoice });
         } else {

@@ -8,6 +8,7 @@ import fs from "fs";
 import { CONFIG } from "./src/config.js";
 import { initDB, saveTrackToGridFS, ensureTrackCachedOnDisk } from "./src/db.js";
 import { warmupStaticPrompts } from "./src/services/tts.js";
+import { syncLatestPodcastEpisodes } from "./src/services/podcasts.js";
 
 // Core Services
 import {
@@ -55,9 +56,10 @@ app.get("/", (req, res) => {
 async function serveAudioFile(req, res) {
     const filename = req.params.filename;
 
-    // Security Whitelist: Pre-rendered IVR voice prompts (prompt_*.mp3) and dynamic AI speech (tts_*.mp3)
-    // are allowed for Twilio telephony playback, but music tracks require a verified active telephony call token.
-    if (!filename.startsWith("prompt_") && !filename.startsWith("tts_")) {
+    // Security Whitelist: Pre-rendered IVR voice prompts (prompt_*.mp3), dynamic AI speech (tts_*.mp3),
+    // and cached podcast episodes (podcast_*.mp3) are allowed for Twilio telephony playback,
+    // while full music tracks require a verified active telephony call token.
+    if (!filename.startsWith("prompt_") && !filename.startsWith("tts_") && !filename.startsWith("podcast_")) {
         const callSid = req.query.callSid;
         const token = req.query.token;
         if (!verifyStreamToken(callSid, token)) {
@@ -156,6 +158,10 @@ async function startServer() {
         console.log(`נ Base URL: ${CONFIG.BASE_URL}`);
         console.log(`====================================================`);
         warmupStaticPrompts().catch(() => {});
+        syncLatestPodcastEpisodes().catch((err) => console.error("[Startup] Podcast sync error:", err.message));
+        setInterval(() => {
+            syncLatestPodcastEpisodes().catch((err) => console.error("[Cron] Podcast sync error:", err.message));
+        }, 30 * 60 * 1000);
     });
 }
 

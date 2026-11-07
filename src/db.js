@@ -25,7 +25,7 @@ export function getDefaultUserData(phone) {
             language: "en", // Default to English ('en' | 'he')
             model: "gemini-2.5-flash",
             hebrew_voice: "he-IL-HilaNeural",
-            english_voice: "en-US-ChristopherNeural",
+            english_voice: "en-US-JennyNeural", // Jenny (female voice) default
             search_engine: "scsearch6:", // Default to SoundCloud search (reliable on cloud servers)
             tts_speed: "+0%",
             system_prompt_preset: "default"
@@ -101,6 +101,9 @@ export async function getUser(phone) {
             if (!doc.settings.model || doc.settings.model.includes("1.5")) {
                 doc.settings.model = "gemini-2.5-flash";
             }
+            if (!doc.settings.english_voice || doc.settings.english_voice === "en-US-ChristopherNeural") {
+                doc.settings.english_voice = "en-US-JennyNeural";
+            }
             if (!doc.settings.search_engine || doc.settings.search_engine.startsWith("ytsearch")) {
                 doc.settings.search_engine = "scsearch6:";
             }
@@ -121,6 +124,9 @@ export async function getUser(phone) {
     if (!localUser.settings.language) localUser.settings.language = "en";
     if (!localUser.settings.model || localUser.settings.model.includes("1.5")) {
         localUser.settings.model = "gemini-2.5-flash";
+    }
+    if (!localUser.settings.english_voice || localUser.settings.english_voice === "en-US-ChristopherNeural") {
+        localUser.settings.english_voice = "en-US-JennyNeural";
     }
     if (!localUser.settings.search_engine || localUser.settings.search_engine.startsWith("ytsearch")) {
         localUser.settings.search_engine = "scsearch6:";

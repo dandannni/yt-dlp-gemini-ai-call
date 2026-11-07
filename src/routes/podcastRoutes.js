@@ -1,4 +1,6 @@
 import express from "express";
+import fs from "fs";
+import path from "path";
 import twilio from "twilio";
 import { CONFIG } from "../config.js";
 import { PODCAST_CATALOG, getPodcastEpisodes } from "../services/podcasts.js";
@@ -144,12 +146,19 @@ router.all("/action", async (req, res) => {
     if (key === "5") {
         // Start streaming podcast
         const currentEp = session.episodes[session.epIndex];
-        console.log(`[Podcast] ▶️ [Call: ${req.body.CallSid}] Streaming episode: "${currentEp.title}" -> ${currentEp.audioUrl}`);
         const playerState = getPlayerSession(req.body.CallSid);
+
+        let audioTarget = currentEp.audioUrl;
+        const cachedPath = path.resolve(CONFIG.DOWNLOAD_DIR, `podcast_${session.podcastId}.mp3`);
+        if (session.epIndex === 0 && fs.existsSync(cachedPath) && fs.statSync(cachedPath).size > 100000) {
+            audioTarget = `${CONFIG.BASE_URL}/audio/podcast_${session.podcastId}.mp3`;
+        }
+
+        console.log(`[Podcast] ▶️ [Call: ${req.body.CallSid}] Streaming episode: "${currentEp.title}" -> ${audioTarget}`);
 
         playerState.type = "podcast";
         playerState.title = currentEp.title;
-        playerState.fileUrl = currentEp.audioUrl;
+        playerState.fileUrl = audioTarget;
         playerState.offset = 0;
         playerState.isPaused = false;
         playerState.volume = 1.0;
