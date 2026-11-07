@@ -55,9 +55,9 @@ app.get("/", (req, res) => {
 async function serveAudioFile(req, res) {
     const filename = req.params.filename;
 
-    // Security Whitelist: Pre-rendered IVR voice prompts (prompt_*.mp3) are allowed for Twilio IVR,
-    // but music tracks require a verified active telephony call token to block public internet access.
-    if (!filename.startsWith("prompt_")) {
+    // Security Whitelist: Pre-rendered IVR voice prompts (prompt_*.mp3) and dynamic AI speech (tts_*.mp3)
+    // are allowed for Twilio telephony playback, but music tracks require a verified active telephony call token.
+    if (!filename.startsWith("prompt_") && !filename.startsWith("tts_")) {
         const callSid = req.query.callSid;
         const token = req.query.token;
         if (!verifyStreamToken(callSid, token)) {

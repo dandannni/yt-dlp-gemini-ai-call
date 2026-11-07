@@ -104,30 +104,30 @@ export async function handleStreamAudio(req, res) {
     res.setHeader("Transfer-Encoding", "chunked");
 
     let ffmpegArgs = [];
-    if (offset > 0) {
-        ffmpegArgs.push("-ss", offset.toString());
-    }
-
     if (localFilePath) {
+        if (offset > 0) {
+            ffmpegArgs.push("-ss", offset.toString());
+        }
         ffmpegArgs.push("-i", localFilePath);
     } else {
         ffmpegArgs.push(
+            "-user_agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
             "-reconnect", "1",
             "-reconnect_streamed", "1",
-            "-reconnect_delay_max", "5",
-            "-i", fileUrl.trim()
+            "-reconnect_delay_max", "5"
         );
+        if (offset > 0) {
+            ffmpegArgs.push("-ss", offset.toString());
+        }
+        ffmpegArgs.push("-i", fileUrl);
     }
 
     if (volume !== 1.0) {
         ffmpegArgs.push("-filter:a", `volume=${volume}`);
     }
 
-    // -vn: ignore any embedded cover art / PNG / JPEG images
-    // -map 0:a:0: map exclusively the first audio track
     ffmpegArgs.push(
-        "-vn",
-        "-map", "0:a:0",
+        "-vn", // CRITICAL: Skip embedded album artwork/video to prevent hang & 30s timeout
         "-c:a", "libmp3lame",
         "-q:a", "4",
         "-ac", "1",
@@ -139,12 +139,7 @@ export async function handleStreamAudio(req, res) {
     const child = spawn("ffmpeg", ffmpegArgs);
     child.stdout.pipe(res);
 
-    child.stderr.on("data", (chunk) => {
-        const str = chunk.toString();
-        if (str.includes("Error") || str.includes("failed")) {
-            console.warn(`[Player] ⚠️ FFmpeg stderr: ${str.slice(0, 120)}`);
-        }
-    });
+    child.stderr.on("data", () => {}); // silence buffer diagnostics
 
     req.on("close", () => {
         try {

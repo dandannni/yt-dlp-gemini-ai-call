@@ -110,7 +110,8 @@ export async function gatherPlayOrSay(r, text, actionUrl, numDigits = 1, timeout
     if (ttsFile) {
         g.play(`${CONFIG.BASE_URL}/audio/${ttsFile}`);
     } else {
-        g.say({ language: isHebrewText(text) ? "he-IL" : "en-US" }, text);
+        const isHeb = isHebrewText(text);
+        g.say({ voice: isHeb ? "Polly.Avri" : "Polly.Matthew", language: isHeb ? "he-IL" : "en-US" }, text);
     }
     return g;
 }
@@ -131,7 +132,8 @@ export async function playInterruptible(r, text, actionUrl, userOptions = {}) {
     if (ttsFile) {
         g.play(`${CONFIG.BASE_URL}/audio/${ttsFile}`);
     } else {
-        g.say({ language: isHebrewText(text) ? "he-IL" : "en-US" }, text);
+        const isHeb = isHebrewText(text);
+        g.say({ voice: isHeb ? "Polly.Avri" : "Polly.Matthew", language: isHeb ? "he-IL" : "en-US" }, text);
     }
     return g;
 }
@@ -144,7 +146,8 @@ export async function playMessage(r, text, userOptions = {}) {
     if (ttsFile) {
         r.play(`${CONFIG.BASE_URL}/audio/${ttsFile}`);
     } else {
-        r.say({ language: isHebrewText(text) ? "he-IL" : "en-US" }, text);
+        const isHeb = isHebrewText(text);
+        r.say({ voice: isHeb ? "Polly.Avri" : "Polly.Matthew", language: isHeb ? "he-IL" : "en-US" }, text);
     }
 }
 

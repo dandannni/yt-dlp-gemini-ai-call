@@ -62,13 +62,33 @@ export async function getPodcastEpisodes(podcastId) {
 
     try {
         let feedUrl = podcast.feedUrl;
-        const feed = await parser.parseURL(feedUrl);
+        let feed = null;
+
+        // Fetch with browser User-Agent to bypass Cloudflare / CDN anti-bot checks on podcast hosts
+        try {
+            const res = await fetch(feedUrl, {
+                headers: {
+                    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+                    "Accept": "application/rss+xml, application/xml, text/xml, */*"
+                }
+            });
+            if (res.ok) {
+                const xmlText = await res.text();
+                feed = await parser.parseString(xmlText);
+            }
+        } catch (fetchErr) {
+            console.warn(`[Podcast] Direct fetch fallback to parseURL for ${podcast.titleEn}:`, fetchErr.message);
+        }
+
+        if (!feed) {
+            feed = await parser.parseURL(feedUrl);
+        }
 
         const episodes = (feed.items || []).slice(0, 10).map((item, idx) => ({
             index: idx,
             title: (item.title || "Episode").replace(/[^\u0590-\u05FFa-zA-Z0-9\s.,-]/g, "").trim(),
             pubDate: item.pubDate,
-            audioUrl: item.enclosure?.url || item.link
+            audioUrl: (item.enclosure?.url || item.link || "").replace(/&amp;/g, "&")
         })).filter(ep => ep.audioUrl);
 
         feedCache.set(podcast.id, {

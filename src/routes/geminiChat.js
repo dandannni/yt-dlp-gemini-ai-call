@@ -4,8 +4,6 @@ import { CONFIG } from "../config.js";
 import { gatherPlayOrSay, playInterruptible, generateTTS, VOICES } from "../services/tts.js";
 import {
     analyzeAudioIntent,
-    transcribeAudio,
-    downloadTwilioRecording,
     chatWithGemini,
     summarizeChatSoFar
 } from "../services/gemini.js";
@@ -85,7 +83,7 @@ router.all("/menu-action", async (req, res) => {
         session.currentTurnIndex = 0;
 
         const speakPrompt = isEn ? "Speak after the tone. Press pound when finished." : "דבר לאחר הצפצוף, ולחץ סולמית לסיום.";
-        await playInterruptible(r, speakPrompt, `${CONFIG.BASE_URL}/chat/menu`, {
+        await playInterruptible(r, speakPrompt, `${CONFIG.BASE_URL}/chat/record-prompt`, {
             voice: isEn ? user.settings?.english_voice : user.settings?.hebrew_voice
         });
 
@@ -118,7 +116,7 @@ router.all("/menu-action", async (req, res) => {
         session.currentTurnIndex = Math.max(0, history.length - 1);
 
         const resumePrompt = isEn ? "Resuming previous chat. Speak after the tone, and press pound when finished." : "ממשיך שיחה קודמת. דבר לאחר הצפצוף, ולחץ סולמית לסיום.";
-        await playInterruptible(r, resumePrompt, `${CONFIG.BASE_URL}/chat/menu`, {
+        await playInterruptible(r, resumePrompt, `${CONFIG.BASE_URL}/chat/record-prompt`, {
             voice: isEn ? user.settings?.english_voice : user.settings?.hebrew_voice
         });
 
@@ -160,6 +158,53 @@ router.all("/menu-action", async (req, res) => {
     res.type("text/xml").send(r.toString());
 });
 
+async function downloadTwilioAudio(recordingUrl) {
+    if (!recordingUrl) return null;
+    const url = recordingUrl.endsWith(".mp3") ? recordingUrl : `${recordingUrl}.mp3`;
+    for (let attempt = 1; attempt <= 3; attempt++) {
+        try {
+            let headers = {};
+            if (CONFIG.TWILIO_ACCOUNT_SID && CONFIG.TWILIO_AUTH_TOKEN) {
+                headers["Authorization"] = "Basic " + Buffer.from(`${CONFIG.TWILIO_ACCOUNT_SID}:${CONFIG.TWILIO_AUTH_TOKEN}`).toString("base64");
+            }
+            let res = await fetch(url, { headers });
+            if (!res.ok && (res.status === 401 || res.status === 403)) {
+                res = await fetch(url);
+            }
+            if (res.ok) {
+                const buf = Buffer.from(await res.arrayBuffer());
+                if (buf.length > 500) {
+                    return buf.toString("base64");
+                }
+            }
+        } catch (e) {
+            console.error(`[Chat] ❌ Download attempt ${attempt} error:`, e.message);
+        }
+        if (attempt < 3) await new Promise(r => setTimeout(r, 600));
+    }
+    return null;
+}
+
+/**
+ * Handle DTMF interrupts during record announcement prompt
+ */
+router.all("/record-prompt", (req, res) => {
+    const r = new VoiceResponse();
+    if (req.body.Digits === "*") {
+        r.redirect(`${CONFIG.BASE_URL}/chat/menu`);
+        return res.type("text/xml").send(r.toString());
+    }
+    r.record({
+        action: `${CONFIG.BASE_URL}/chat/process-speech`,
+        method: "POST",
+        maxLength: 300,
+        playBeep: true,
+        timeout: 45,
+        finishOnKey: "#"
+    });
+    res.type("text/xml").send(r.toString());
+});
+
 /**
  * Process User Speech -> Gemini
  */
@@ -170,7 +215,7 @@ router.all("/process-speech", async (req, res) => {
     const isEn = user.settings?.language !== "he";
     const session = getChatSession(req.body.CallSid);
     const recordingUrl = req.body.RecordingUrl;
-    let queryText = req.body.SpeechResult || null;
+    let queryText = req.body.SpeechResult || req.body.TranscriptionText || null;
     let intentData = null;
 
     if (req.body.Digits === "*") {
@@ -180,28 +225,20 @@ router.all("/process-speech", async (req, res) => {
 
     if (!queryText && recordingUrl) {
         console.log(`[Chat] 🎙️ [Call: ${req.body.CallSid}] Speech recording received: ${recordingUrl}`);
-        const recData = await downloadTwilioRecording(recordingUrl);
-        if (recData && recData.base64) {
-            queryText = await transcribeAudio(recData.base64, recData.mimeType, user.settings?.model);
+        const base64Audio = await downloadTwilioAudio(recordingUrl);
+        intentData = base64Audio ? await analyzeAudioIntent(base64Audio, user.settings?.model) : null;
+        if (intentData && intentData.query) {
+            queryText = intentData.query;
         }
     }
 
     if (!queryText) {
-        console.warn(`[Chat] ⚠️ [Call: ${req.body.CallSid}] Could not transcribe user speech from recording`);
-        const retryPrompt = isEn 
-            ? "I didn't catch that. Please speak after the tone, and press pound when finished." 
-            : "לא הצלחתי לשמוע אותך. דבר לאחר הצפצוף, ולחץ סולמית לסיום.";
-        await playInterruptible(r, retryPrompt, `${CONFIG.BASE_URL}/chat/menu`, {
+        console.warn(`[Chat] ⚠️ [Call: ${req.body.CallSid}] Could not transcribe user speech`);
+        const noSpeechMsg = isEn ? "Could not understand speech. Please try again." : "לא הצלחתי לזהות דיבור. אנא נסה שוב.";
+        await playInterruptible(r, noSpeechMsg, `${CONFIG.BASE_URL}/chat/menu`, {
             voice: isEn ? user.settings?.english_voice : user.settings?.hebrew_voice
         });
-        r.record({
-            action: `${CONFIG.BASE_URL}/chat/process-speech`,
-            method: "POST",
-            maxLength: 300,
-            playBeep: true,
-            timeout: 45,
-            finishOnKey: "#"
-        });
+        r.redirect(`${CONFIG.BASE_URL}/chat/menu`);
         return res.type("text/xml").send(r.toString());
     }
 
@@ -246,7 +283,8 @@ router.all("/play-reply", async (req, res) => {
     if (session.pendingTtsFile) {
         g.play(`${CONFIG.BASE_URL}/audio/${session.pendingTtsFile}`);
     } else {
-        g.say(session.pendingReplyText);
+        const isHeb = !isEn;
+        g.say({ voice: isHeb ? "Polly.Avri" : "Polly.Matthew", language: isHeb ? "he-IL" : "en-US" }, session.pendingReplyText);
     }
 
     // Controls prompt
@@ -288,7 +326,7 @@ router.all("/post-reply-action", async (req, res) => {
     if (key === "1") {
         // Continue chat via voice recording (Zero Twilio ASR cost)
         const speakPrompt = isEn ? "Speak after the tone. Press pound when finished." : "דבר לאחר הצפצוף, ולחץ סולמית לסיום.";
-        await playInterruptible(r, speakPrompt, `${CONFIG.BASE_URL}/chat/menu`, {
+        await playInterruptible(r, speakPrompt, `${CONFIG.BASE_URL}/chat/record-prompt`, {
             voice: isEn ? user.settings?.english_voice : user.settings?.hebrew_voice
         });
 
@@ -429,7 +467,7 @@ router.all("/saved-action", async (req, res) => {
             }
             session.activeTurns = [...target.turns];
             const speakPrompt = isEn ? "Resuming saved conversation. Speak after the tone, and press pound when finished." : "ממשיך שיחה זו. דבר לאחר הצפצוף, ולחץ סולמית לסיום.";
-            await playInterruptible(r, speakPrompt, `${CONFIG.BASE_URL}/chat/menu`, {
+            await playInterruptible(r, speakPrompt, `${CONFIG.BASE_URL}/chat/record-prompt`, {
                 voice: isEn ? user.settings?.english_voice : user.settings?.hebrew_voice
             });
             r.record({
