@@ -54,7 +54,7 @@ export function getPlayerSession(callSid) {
 /**
  * Handle HTTP Streaming of Audio with exact FFmpeg offset, volume, and clean presentation timestamps
  */
-export function handleStreamAudio(req, res) {
+export async function handleStreamAudio(req, res) {
     const fileUrl = req.query.url;
     const callSid = req.query.callSid;
     const token = req.query.token;
@@ -70,7 +70,7 @@ export function handleStreamAudio(req, res) {
     const session = callSid ? playerSessions.get(callSid) : null;
 
     if (!isTokenValid || !session) {
-        console.warn(`[Security] 🚫 Blocked unauthorized stream attempt: IP ${req.ip || "unknown"}`);
+        console.warn(`[Security] נ« Blocked unauthorized stream attempt: IP ${req.ip || "unknown"}`);
         return res.status(403).send("403 Forbidden: Audio is strictly accessible via active whitelisted phone calls.");
     }
 
@@ -89,6 +89,9 @@ export function handleStreamAudio(req, res) {
                 localFilePath = candidate2;
             } else if (fs.existsSync(candidate3)) {
                 localFilePath = candidate3;
+            } else if (cleanPart.endsWith(".mp3")) {
+                const { ensureTrackCachedOnDisk } = await import("../db.js");
+                localFilePath = await ensureTrackCachedOnDisk(cleanPart);
             }
         }
     }
@@ -143,7 +146,7 @@ export function handleStreamAudio(req, res) {
     });
 
     child.on("error", (e) => {
-        console.error("[Player] ❌ FFmpeg stream error:", e.message);
+        console.error("[Player] ג FFmpeg stream error:", e.message);
     });
 }
 
@@ -162,7 +165,7 @@ export async function handlePlayerPlay(req, res) {
     }
 
     if (session.isPaused) {
-        const pauseMsg = isEn ? "Paused. Press 5 to resume, or Star for menu." : "מושהה. לחץ 5 להמשך, או כוכבית לתפריט.";
+        const pauseMsg = isEn ? "Paused. Press 5 to resume, or Star for menu." : "׳׳•׳©׳”׳”. ׳׳—׳¥ 5 ׳׳”׳׳©׳, ׳׳• ׳›׳•׳›׳‘׳™׳× ׳׳×׳₪׳¨׳™׳˜.";
         await gatherPlayOrSay(
             r,
             pauseMsg,
@@ -180,7 +183,7 @@ export async function handlePlayerPlay(req, res) {
     const token = generateStreamToken(req.body.CallSid);
     const streamUrl = `${CONFIG.BASE_URL}/stream-audio?url=${encodeURIComponent(session.fileUrl)}&callSid=${encodeURIComponent(req.body.CallSid)}&token=${token}&offset=${session.offset}&volume=${session.volume || 1.0}&_cb=${cb}`;
 
-    console.log(`[Player] ▶️ [Call: ${req.body.CallSid}] Playing: "${session.title || session.query}" from ${session.offset.toFixed(1)}s`);
+    console.log(`[Player] ג–¶ן¸ [Call: ${req.body.CallSid}] Playing: "${session.title || session.query}" from ${session.offset.toFixed(1)}s`);
 
     const g = r.gather({
         input: "dtmf",
@@ -192,7 +195,7 @@ export async function handlePlayerPlay(req, res) {
     g.play(streamUrl);
 
     // If song/podcast finishes naturally without interruption:
-    const finishMsg = isEn ? "Finished. Press 8 to save, or Star for menu." : "ההשמעה הסתיימה. לחץ 8 לשמירה, או כוכבית לתפריט.";
+    const finishMsg = isEn ? "Finished. Press 8 to save, or Star for menu." : "׳”׳”׳©׳׳¢׳” ׳”׳¡׳×׳™׳™׳׳”. ׳׳—׳¥ 8 ׳׳©׳׳™׳¨׳”, ׳׳• ׳›׳•׳›׳‘׳™׳× ׳׳×׳₪׳¨׳™׳˜.";
     await gatherPlayOrSay(
         r,
         finishMsg,
@@ -262,7 +265,7 @@ export async function handlePlayerAction(req, res) {
     if (key === "2") {
         const volPrompt = isEn 
             ? "Volume menu. Press 4 for louder, 6 for softer, 5 to resume."
-            : "תפריט עוצמה. לחץ 4 להגברה, 6 להנמכה, 5 להמשך השמעה.";
+            : "׳×׳₪׳¨׳™׳˜ ׳¢׳•׳¦׳׳”. ׳׳—׳¥ 4 ׳׳”׳’׳‘׳¨׳”, 6 ׳׳”׳ ׳׳›׳”, 5 ׳׳”׳׳©׳ ׳”׳©׳׳¢׳”.";
         await gatherPlayOrSay(
             r,
             volPrompt,
@@ -278,7 +281,7 @@ export async function handlePlayerAction(req, res) {
     if (key === "8") {
         const savePrompt = isEn
             ? "Save menu. Press 1 for favorites, 2 for playlists, Star to cancel."
-            : "תפריט שמירה. לחץ 1 למועדפים, 2 לפלייליסט, כוכבית לביטול.";
+            : "׳×׳₪׳¨׳™׳˜ ׳©׳׳™׳¨׳”. ׳׳—׳¥ 1 ׳׳׳•׳¢׳“׳₪׳™׳, 2 ׳׳₪׳׳™׳™׳׳™׳¡׳˜, ׳›׳•׳›׳‘׳™׳× ׳׳‘׳™׳˜׳•׳.";
         await gatherPlayOrSay(
             r,
             savePrompt,
@@ -329,20 +332,20 @@ export async function handlePlayerSave(req, res) {
         if (key === "1") {
             if (track) {
                 await saveLikedSong(phone, track);
-                console.log(`[Player] ❤️ [Call: ${req.body.CallSid}] Saved to favorites: "${track}"`);
-                const msg = isEn ? "Song saved to favorites." : "השיר נשמר במועדפים.";
+                console.log(`[Player] ג₪ן¸ [Call: ${req.body.CallSid}] Saved to favorites: "${track}"`);
+                const msg = isEn ? "Song saved to favorites." : "׳”׳©׳™׳¨ ׳ ׳©׳׳¨ ׳‘׳׳•׳¢׳“׳₪׳™׳.";
                 await playMessage(r, msg, { voice: isEn ? user.settings?.english_voice : user.settings?.hebrew_voice });
             }
         } else if (key === "2") {
             if (track) {
                 await addToPlaylist(phone, "My Playlist", track);
-                console.log(`[Player] 📋 [Call: ${req.body.CallSid}] Added to playlist: "${track}"`);
-                const msg = isEn ? "Added to playlist." : "השיר נוסף לפלייליסט.";
+                console.log(`[Player] נ“‹ [Call: ${req.body.CallSid}] Added to playlist: "${track}"`);
+                const msg = isEn ? "Added to playlist." : "׳”׳©׳™׳¨ ׳ ׳•׳¡׳£ ׳׳₪׳׳™׳™׳׳™׳¡׳˜.";
                 await playMessage(r, msg, { voice: isEn ? user.settings?.english_voice : user.settings?.hebrew_voice });
             }
         }
     } catch (err) {
-        console.error(`[Player] ❌ Error saving song:`, err.message);
+        console.error(`[Player] ג Error saving song:`, err.message);
     }
 
     r.redirect(`${CONFIG.BASE_URL}/player-play`);
@@ -366,11 +369,11 @@ export async function handlePlayerPostFinish(req, res) {
             const trackToSave = session.title || session.query;
             if (trackToSave) {
                 await saveLikedSong(phone, trackToSave);
-                console.log(`[Player] ❤️ [Call: ${req.body.CallSid}] Saved track to favorites: "${trackToSave}"`);
-                const msg = isEn ? "Song saved to favorites." : "השיר נשמר במועדפים.";
+                console.log(`[Player] ג₪ן¸ [Call: ${req.body.CallSid}] Saved track to favorites: "${trackToSave}"`);
+                const msg = isEn ? "Song saved to favorites." : "׳”׳©׳™׳¨ ׳ ׳©׳׳¨ ׳‘׳׳•׳¢׳“׳₪׳™׳.";
                 await playMessage(r, msg, { voice: isEn ? user.settings?.english_voice : user.settings?.hebrew_voice });
             } else {
-                const msg = isEn ? "No active song to save." : "אין שיר פעיל לשמירה.";
+                const msg = isEn ? "No active song to save." : "׳׳™׳ ׳©׳™׳¨ ׳₪׳¢׳™׳ ׳׳©׳׳™׳¨׳”.";
                 await playMessage(r, msg, { voice: isEn ? user.settings?.english_voice : user.settings?.hebrew_voice });
             }
             r.redirect(returnDest);
@@ -382,7 +385,7 @@ export async function handlePlayerPostFinish(req, res) {
             session.playlist.currentIndex = (session.playlist.currentIndex || 0) + 1;
             if (session.playlist.currentIndex < session.playlist.tracks.length) {
                 const nextTrack = session.playlist.tracks[session.playlist.currentIndex];
-                console.log(`[Player] ⏩ [Call: ${req.body.CallSid}] Autoplaying next track: "${nextTrack}" (${session.playlist.currentIndex + 1}/${session.playlist.tracks.length})`);
+                console.log(`[Player] ג© [Call: ${req.body.CallSid}] Autoplaying next track: "${nextTrack}" (${session.playlist.currentIndex + 1}/${session.playlist.tracks.length})`);
                 const { searchAndDownloadMusic } = await import("./music.js");
                 searchAndDownloadMusic(req.body.CallSid, nextTrack);
                 r.redirect(`${CONFIG.BASE_URL}/music/wait-loop`);
@@ -395,7 +398,7 @@ export async function handlePlayerPostFinish(req, res) {
             return res.type("text/xml").send(r.toString());
         }
     } catch (err) {
-        console.error(`[Player] ❌ Error in post-finish handler:`, err.message);
+        console.error(`[Player] ג Error in post-finish handler:`, err.message);
     }
 
     r.redirect(returnDest);

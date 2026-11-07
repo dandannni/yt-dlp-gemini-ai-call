@@ -6,7 +6,7 @@ import { CONFIG } from "../config.js";
 import { gatherPlayOrSay, playInterruptible } from "../services/tts.js";
 import { getPlayerSession } from "../services/player.js";
 import { searchAndDownloadMusic } from "../services/music.js";
-import { getUser } from "../db.js";
+import { getUser, ensureTrackCachedOnDisk } from "../db.js";
 
 const router = express.Router();
 const VoiceResponse = twilio.twiml.VoiceResponse;
@@ -15,7 +15,7 @@ export const FEATURED_ALBUMS = [
     {
         id: 1,
         title: "Dua Lipa Hits & Albums",
-        titleHe: "דואה ליפה - להיטים ואלבומים",
+        titleHe: "׳“׳•׳׳” ׳׳™׳₪׳” - ׳׳”׳™׳˜׳™׳ ׳•׳׳׳‘׳•׳׳™׳",
         artist: "Dua Lipa",
         tracks: [
             { title: "Dua Lipa - Levitating", file: "dua_lipa_levitating.mp3" },
@@ -31,7 +31,7 @@ export const FEATURED_ALBUMS = [
     {
         id: 2,
         title: "Taylor Swift Top Hits",
-        titleHe: "טיילור סוויפט - הלהיטים הגדולים",
+        titleHe: "׳˜׳™׳™׳׳•׳¨ ׳¡׳•׳•׳™׳₪׳˜ - ׳”׳׳”׳™׳˜׳™׳ ׳”׳’׳“׳•׳׳™׳",
         artist: "Taylor Swift",
         tracks: [
             { title: "Taylor Swift - Cruel Summer", file: "taylor_swift_cruel_summer.mp3" },
@@ -47,7 +47,7 @@ export const FEATURED_ALBUMS = [
     {
         id: 3,
         title: "Valhalla Calling & Viking Anthems",
-        titleHe: "ואלהאלה קולינג והמנונים ויקינגיים",
+        titleHe: "׳•׳׳׳”׳׳׳” ׳§׳•׳׳™׳ ׳’ ׳•׳”׳׳ ׳•׳ ׳™׳ ׳•׳™׳§׳™׳ ׳’׳™׳™׳",
         artist: "Miracle of Sound & Peyton Parrish",
         tracks: [
             { title: "Miracle of Sound - Valhalla Calling", file: "valhalla_calling_miracle.mp3" },
@@ -61,7 +61,7 @@ export const FEATURED_ALBUMS = [
     {
         id: 4,
         title: "Alan Walker Famous Songs",
-        titleHe: "אלן ווקר - כל השירים המוכרים",
+        titleHe: "׳׳׳ ׳•׳•׳§׳¨ - ׳›׳ ׳”׳©׳™׳¨׳™׳ ׳”׳׳•׳›׳¨׳™׳",
         artist: "Alan Walker",
         tracks: [
             { title: "Alan Walker - Faded", file: "alan_walker_faded.mp3" },
@@ -77,7 +77,7 @@ export const FEATURED_ALBUMS = [
     {
         id: 5,
         title: "Spotify Global Top Streamed Hits",
-        titleHe: "השירים המושמעים ביותר בעולם בספוטיפיי",
+        titleHe: "׳”׳©׳™׳¨׳™׳ ׳”׳׳•׳©׳׳¢׳™׳ ׳‘׳™׳•׳×׳¨ ׳‘׳¢׳•׳׳ ׳‘׳¡׳₪׳•׳˜׳™׳₪׳™׳™",
         artist: "Global Chart Toppers",
         tracks: [
             { title: "Billie Eilish - Birds of a Feather", file: "billie_eilish_birds_of_a_feather.mp3" },
@@ -128,7 +128,7 @@ function startTrackPlayback(callSid, trackObj, r, isEn, user, playlistContext = 
     if (file) {
         const localCandidate = path.resolve("public/tracks", file);
         if (fs.existsSync(localCandidate)) {
-            console.log(`[Albums] ⚡ [Call: ${callSid}] Instant disk playback for "${title}" -> ${file}`);
+            console.log(`[Albums] ג¡ [Call: ${callSid}] Instant disk playback for "${title}" -> ${file}`);
             playerState.fileUrl = `${CONFIG.BASE_URL}/tracks/${file}`;
             r.redirect(`${CONFIG.BASE_URL}/player-play`);
             return;
@@ -136,7 +136,7 @@ function startTrackPlayback(callSid, trackObj, r, isEn, user, playlistContext = 
     }
 
     // Fallback to dynamic resolution
-    console.log(`[Albums] 🔍 [Call: ${callSid}] Dynamic resolution for "${title}"`);
+    console.log(`[Albums] נ” [Call: ${callSid}] Dynamic resolution for "${title}"`);
     searchAndDownloadMusic(callSid, title);
     r.redirect(`${CONFIG.BASE_URL}/music/wait-loop`);
 }
@@ -150,11 +150,11 @@ router.all("/menu", async (req, res) => {
     const user = await getUser(caller);
     const isEn = user.settings?.language !== "he";
 
-    console.log(`[Albums] 💿 [Call: ${req.body.CallSid}] Opening Albums & Playlists Menu`);
+    console.log(`[Albums] נ’¿ [Call: ${req.body.CallSid}] Opening Albums & Playlists Menu`);
 
     const prompt = isEn
         ? "Featured Albums. Press 1 for Dua Lipa, 2 for Taylor Swift, 3 for Valhalla Calling, 4 for Alan Walker, 5 for Spotify Global Top Hits, Star for main menu."
-        : "אלבומים ולהיטים מובילים: 1 לדואה ליפה, 2 לטיילור סוויפט, 3 לואלהאלה קולינג, 4 לאלן ווקר, 5 ללהיטי ספוטיפיי העולמיים, כוכבית לתפריט הראשי.";
+        : "׳׳׳‘׳•׳׳™׳ ׳•׳׳”׳™׳˜׳™׳ ׳׳•׳‘׳™׳׳™׳: 1 ׳׳“׳•׳׳” ׳׳™׳₪׳”, 2 ׳׳˜׳™׳™׳׳•׳¨ ׳¡׳•׳•׳™׳₪׳˜, 3 ׳׳•׳׳׳”׳׳׳” ׳§׳•׳׳™׳ ׳’, 4 ׳׳׳׳ ׳•׳•׳§׳¨, 5 ׳׳׳”׳™׳˜׳™ ׳¡׳₪׳•׳˜׳™׳₪׳™׳™ ׳”׳¢׳•׳׳׳™׳™׳, ׳›׳•׳›׳‘׳™׳× ׳׳×׳₪׳¨׳™׳˜ ׳”׳¨׳׳©׳™.";
 
     await gatherPlayOrSay(
         r,
@@ -197,7 +197,7 @@ router.all("/select", async (req, res) => {
     session.tracks = [...selected.tracks];
     session.trackIndex = 0;
 
-    console.log(`[Albums] 🎵 [Call: ${req.body.CallSid}] Selected "${selected.title}" (${session.tracks.length} tracks)`);
+    console.log(`[Albums] נµ [Call: ${req.body.CallSid}] Selected "${selected.title}" (${session.tracks.length} tracks)`);
     r.redirect(`${CONFIG.BASE_URL}/albums/browse`);
     res.type("text/xml").send(r.toString());
 });
@@ -222,7 +222,7 @@ router.all("/browse", async (req, res) => {
 
     const prompt = isEn
         ? `${trackTitle}. Press 5 to play, 6 for next song, 4 for previous song, 1 to play album on shuffle, Star for album menu.`
-        : `${trackTitle}. לחץ 5 להשמעה, 6 לשיר הבא, 4 לשיר הקודם, 1 להשמעה בערבוב, כוכבית לתפריט אלבומים.`;
+        : `${trackTitle}. ׳׳—׳¥ 5 ׳׳”׳©׳׳¢׳”, 6 ׳׳©׳™׳¨ ׳”׳‘׳, 4 ׳׳©׳™׳¨ ׳”׳§׳•׳“׳, 1 ׳׳”׳©׳׳¢׳” ׳‘׳¢׳¨׳‘׳•׳‘, ׳›׳•׳›׳‘׳™׳× ׳׳×׳₪׳¨׳™׳˜ ׳׳׳‘׳•׳׳™׳.`;
 
     await gatherPlayOrSay(
         r,
@@ -266,7 +266,7 @@ router.all("/action", async (req, res) => {
             currentIndex: 0
         };
 
-        console.log(`[Albums] 🔀 [Call: ${req.body.CallSid}] Starting shuffle playback with: "${currentTrack.title || currentTrack}"`);
+        console.log(`[Albums] נ”€ [Call: ${req.body.CallSid}] Starting shuffle playback with: "${currentTrack.title || currentTrack}"`);
         startTrackPlayback(req.body.CallSid, currentTrack, r, isEn, user, playlistContext);
         return res.type("text/xml").send(r.toString());
     }
@@ -280,7 +280,7 @@ router.all("/action", async (req, res) => {
             currentIndex: session.trackIndex
         };
 
-        console.log(`[Albums] ▶️ [Call: ${req.body.CallSid}] Playing track: "${currentTrack.title || currentTrack}" (Index: ${session.trackIndex})`);
+        console.log(`[Albums] ג–¶ן¸ [Call: ${req.body.CallSid}] Playing track: "${currentTrack.title || currentTrack}" (Index: ${session.trackIndex})`);
         startTrackPlayback(req.body.CallSid, currentTrack, r, isEn, user, playlistContext);
         return res.type("text/xml").send(r.toString());
     }

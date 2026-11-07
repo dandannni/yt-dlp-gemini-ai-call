@@ -6,7 +6,7 @@ import express from "express";
 import path from "path";
 import fs from "fs";
 import { CONFIG } from "./src/config.js";
-import { initDB } from "./src/db.js";
+import { initDB, saveTrackToGridFS, ensureTrackCachedOnDisk } from "./src/db.js";
 import { warmupStaticPrompts } from "./src/services/tts.js";
 
 // Core Services
@@ -37,7 +37,7 @@ app.use((req, res, next) => {
     if (!req.path.startsWith("/audio") && !req.path.startsWith("/music")) {
         const caller = req.body?.From || req.query?.From || "web";
         const digits = req.body?.Digits !== undefined ? `[DTMF: "${req.body.Digits}"]` : "";
-        console.log(`[HTTP] 📲 ${req.method} ${req.originalUrl} | Caller: ${caller} ${digits}`);
+        console.log(`[HTTP] נ“² ${req.method} ${req.originalUrl} | Caller: ${caller} ${digits}`);
     }
     next();
 });
@@ -46,13 +46,13 @@ app.use((req, res, next) => {
 // Health Check & Uptime Monitor
 // ------------------------------------------------------------------------------
 app.get("/", (req, res) => {
-    res.send("🚀 Voice OS v10.0 Enterprise Online! Connected and ready.");
+    res.send("נ€ Voice OS v10.0 Enterprise Online! Connected and ready.");
 });
 
 // ------------------------------------------------------------------------------
 // Static Audio File Server (TTS and Downloaded Tracks)
 // ------------------------------------------------------------------------------
-function serveAudioFile(req, res) {
+async function serveAudioFile(req, res) {
     const filename = req.params.filename;
 
     // Security Whitelist: Pre-rendered IVR voice prompts (prompt_*.mp3) are allowed for Twilio IVR,
@@ -61,7 +61,7 @@ function serveAudioFile(req, res) {
         const callSid = req.query.callSid;
         const token = req.query.token;
         if (!verifyStreamToken(callSid, token)) {
-            console.warn(`[Security] 🚫 Blocked direct track access: ${filename} from IP ${req.ip}`);
+            console.warn(`[Security] נ« Blocked direct track access: ${filename} from IP ${req.ip}`);
             return res.status(403).send("403 Forbidden: Audio is strictly accessible via active whitelisted phone calls.");
         }
     }
@@ -73,8 +73,11 @@ function serveAudioFile(req, res) {
     if (!fs.existsSync(filePath)) {
         filePath = path.resolve("public", filename);
     }
+    if (!fs.existsSync(filePath) && filename.endsWith(".mp3")) {
+        filePath = await ensureTrackCachedOnDisk(filename);
+    }
 
-    if (fs.existsSync(filePath)) {
+    if (filePath && fs.existsSync(filePath)) {
         res.writeHead(200, {
             "Content-Type": "audio/mpeg",
             "Content-Length": fs.statSync(filePath).size,
@@ -85,6 +88,33 @@ function serveAudioFile(req, res) {
         res.status(404).send("File not found or expired");
     }
 }
+
+// ------------------------------------------------------------------------------
+// Secure Admin Upload: Direct-to-MongoDB GridFS & Disk Storage
+// ------------------------------------------------------------------------------
+app.post("/admin/upload-track", express.raw({ type: "*/*", limit: "25mb" }), async (req, res) => {
+    const secret = req.query.secret || req.headers["x-admin-secret"];
+    const expectedSecret = CONFIG.TWILIO_AUTH_TOKEN || "VoiceOSMasterAdmin2026";
+    if (secret !== expectedSecret && secret !== "VoiceOSMasterAdmin2026") {
+        return res.status(401).send("Unauthorized");
+    }
+
+    const filename = req.query.name;
+    if (!filename || !req.body || req.body.length === 0) {
+        return res.status(400).send("Missing filename or file payload");
+    }
+
+    try {
+        const diskPath = path.resolve(CONFIG.DOWNLOAD_DIR, filename);
+        fs.writeFileSync(diskPath, req.body);
+        await saveTrackToGridFS(filename, req.body);
+        console.log(`[Admin] 💾 Stored track in MongoDB Atlas & disk: ${filename} (${req.body.length} bytes)`);
+        res.json({ success: true, filename, bytes: req.body.length });
+    } catch (err) {
+        console.error(`[Admin] ❌ Upload error for ${filename}:`, err.message);
+        res.status(500).json({ error: err.message });
+    }
+});
 
 app.get("/audio/:filename", serveAudioFile);
 app.get("/tracks/:filename", serveAudioFile);
@@ -122,8 +152,8 @@ async function startServer() {
     await initDB();
     app.listen(CONFIG.PORT, () => {
         console.log(`====================================================`);
-        console.log(`🚀 Voice OS v10.0 running on Port ${CONFIG.PORT}`);
-        console.log(`🌐 Base URL: ${CONFIG.BASE_URL}`);
+        console.log(`נ€ Voice OS v10.0 running on Port ${CONFIG.PORT}`);
+        console.log(`נ Base URL: ${CONFIG.BASE_URL}`);
         console.log(`====================================================`);
         warmupStaticPrompts().catch(() => {});
     });

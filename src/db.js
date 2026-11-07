@@ -1,11 +1,13 @@
 import fs from "fs";
-import { MongoClient } from "mongodb";
+import path from "path";
+import { MongoClient, GridFSBucket } from "mongodb";
 import { CONFIG } from "./config.js";
 
 const LOCAL_DB_FILE = "bot_database.json";
 let mongoClient = null;
 let dbInstance = null;
 let usersCollection = null;
+let gridFSBucket = null;
 let isMongoConnected = false;
 
 // Default template for a new user
@@ -74,6 +76,7 @@ export async function initDB() {
         dbInstance = mongoClient.db("VoiceOS");
         usersCollection = dbInstance.collection("users");
         await usersCollection.createIndex({ phone: 1 }, { unique: true });
+        gridFSBucket = new GridFSBucket(dbInstance, { bucketName: "tracks" });
         isMongoConnected = true;
         console.log("✅ MongoDB Atlas connected successfully!");
     } catch (err) {
@@ -256,4 +259,69 @@ export async function updateUserSettings(phone, partialSettings) {
         if (!u.settings) u.settings = {};
         u.settings = { ...u.settings, ...partialSettings };
     });
+}
+
+
+// -----------------------------------------------------------------------------
+// MongoDB Atlas GridFS Audio Storage & High-Speed Disk Caching
+// -----------------------------------------------------------------------------
+export async function saveTrackToGridFS(filename, fileBuffer) {
+    if (!isMongoConnected || !dbInstance) throw new Error("MongoDB not connected");
+    if (!gridFSBucket) gridFSBucket = new GridFSBucket(dbInstance, { bucketName: "tracks" });
+
+    // Delete existing duplicate if present
+    const existing = await gridFSBucket.find({ filename }).toArray();
+    for (const doc of existing) {
+        try {
+            await gridFSBucket.delete(doc._id);
+        } catch (e) {}
+    }
+
+    return new Promise((resolve, reject) => {
+        const uploadStream = gridFSBucket.openUploadStream(filename);
+        uploadStream.end(fileBuffer, (err) => {
+            if (err) reject(err);
+            else resolve(uploadStream.id);
+        });
+    });
+}
+
+export async function isTrackInGridFS(filename) {
+    if (!isMongoConnected || !dbInstance) return false;
+    if (!gridFSBucket) gridFSBucket = new GridFSBucket(dbInstance, { bucketName: "tracks" });
+    const docs = await gridFSBucket.find({ filename }).limit(1).toArray();
+    return docs.length > 0;
+}
+
+export async function ensureTrackCachedOnDisk(filename) {
+    // 1. Check local /tmp or CONFIG.DOWNLOAD_DIR
+    const diskPath = path.resolve(CONFIG.DOWNLOAD_DIR, filename);
+    if (fs.existsSync(diskPath) && fs.statSync(diskPath).size > 50000) {
+        return diskPath;
+    }
+
+    // 2. Check public/tracks if running locally
+    const publicPath = path.resolve("public/tracks", filename);
+    if (fs.existsSync(publicPath) && fs.statSync(publicPath).size > 50000) {
+        return publicPath;
+    }
+
+    // 3. Pull directly from MongoDB Atlas GridFS
+    if (!isMongoConnected || !dbInstance) return null;
+    if (!gridFSBucket) gridFSBucket = new GridFSBucket(dbInstance, { bucketName: "tracks" });
+
+    const docs = await gridFSBucket.find({ filename }).limit(1).toArray();
+    if (docs.length === 0) return null;
+
+    console.log(`[DB] 📥 Streaming "${filename}" from MongoDB Atlas into local disk cache...`);
+    await new Promise((resolve, reject) => {
+        const downloadStream = gridFSBucket.openDownloadStreamByName(filename);
+        const writeStream = fs.createWriteStream(diskPath);
+        downloadStream.pipe(writeStream)
+            .on("finish", resolve)
+            .on("error", reject);
+    });
+
+    console.log(`[DB] ⚡ Track cached to disk: ${diskPath} (${fs.statSync(diskPath).size} bytes)`);
+    return diskPath;
 }
