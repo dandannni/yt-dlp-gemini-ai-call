@@ -53,7 +53,13 @@ app.get("/", (req, res) => {
 // ------------------------------------------------------------------------------
 function serveAudioFile(req, res) {
     const filename = req.params.filename;
-    const filePath = path.resolve(CONFIG.DOWNLOAD_DIR, filename);
+    let filePath = path.resolve(CONFIG.DOWNLOAD_DIR, filename);
+    if (!fs.existsSync(filePath)) {
+        filePath = path.resolve("public/tracks", filename);
+    }
+    if (!fs.existsSync(filePath)) {
+        filePath = path.resolve("public", filename);
+    }
 
     if (fs.existsSync(filePath)) {
         res.writeHead(200, {
@@ -68,6 +74,7 @@ function serveAudioFile(req, res) {
 }
 
 app.get("/audio/:filename", serveAudioFile);
+app.get("/tracks/:filename", serveAudioFile);
 app.get("/music/:filename", serveAudioFile); // backward compatibility alias
 
 // ------------------------------------------------------------------------------

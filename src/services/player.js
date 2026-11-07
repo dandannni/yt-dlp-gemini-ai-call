@@ -43,12 +43,19 @@ export function handleStreamAudio(req, res) {
 
     // Resolve local file if URL points to our own audio storage
     let localFilePath = null;
-    if (fileUrl.includes("/audio/") || fileUrl.includes("/music/")) {
-        const parts = fileUrl.split("/audio/")[1] || fileUrl.split("/music/")[1];
+    if (fileUrl.includes("/audio/") || fileUrl.includes("/music/") || fileUrl.includes("/tracks/")) {
+        const parts = fileUrl.split("/audio/")[1] || fileUrl.split("/music/")[1] || fileUrl.split("/tracks/")[1];
         if (parts) {
-            const candidate = path.resolve(CONFIG.DOWNLOAD_DIR, parts.split("?")[0]);
-            if (fs.existsSync(candidate)) {
-                localFilePath = candidate;
+            const cleanPart = parts.split("?")[0];
+            const candidate1 = path.resolve(CONFIG.DOWNLOAD_DIR, cleanPart);
+            const candidate2 = path.resolve("public/tracks", cleanPart);
+            const candidate3 = path.resolve("public", cleanPart);
+            if (fs.existsSync(candidate1)) {
+                localFilePath = candidate1;
+            } else if (fs.existsSync(candidate2)) {
+                localFilePath = candidate2;
+            } else if (fs.existsSync(candidate3)) {
+                localFilePath = candidate3;
             }
         }
     }

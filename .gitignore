@@ -18,6 +18,10 @@ npm-debug.log*
 *.txt
 
 # Downloaded music & audio files
-*.mp3
-public/*.mp3
+tmp/
 /tmp/*
+*.webm
+*.m4a
+
+# Keep featured tracks in the repository for instant offline playback
+!public/tracks/*.mp3

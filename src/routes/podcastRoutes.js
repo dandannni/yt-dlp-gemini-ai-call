@@ -30,8 +30,8 @@ router.all("/menu", async (req, res) => {
     console.log(`[Podcast] 🎙️ [Call: ${req.body.CallSid}] Opening Podcasts Menu (Lang: ${isEn ? "English" : "Hebrew"})`);
 
     const prompt = isEn
-        ? "Podcasts. Press 1 for Osim Historia, 2 for Bizman Sheavadtem, 3 for Ehad Bayom, 4 for Osim Technologia, 5 for Hateshuva, Star for main menu."
-        : "פודקאסטים: 1 לעושים היסטוריה, 2 לבזמן שעבדתם, 3 לאחד ביום, 4 לעושים טכנולוגיה, 5 לתשובה, כוכבית לתפריט הראשי.";
+        ? "Podcasts. Press 1 for Osim Historia, 2 for Bizman Sheavadtem, 3 for Ehad Bayom, 4 for Osim Technologia, 5 for Hateshuva, 6 for Waveform MKBHD, Star for main menu."
+        : "פודקאסטים: 1 לעושים היסטוריה, 2 לבזמן שעבדתם, 3 לאחד ביום, 4 לעושים טכנולוגיה, 5 לתשובה, 6 לפודקאסט וייבפורם של מרקז בראונלי, כוכבית לתפריט הראשי.";
 
     await gatherPlayOrSay(
         r,

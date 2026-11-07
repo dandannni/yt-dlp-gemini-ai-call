@@ -1,5 +1,7 @@
 import express from "express";
 import twilio from "twilio";
+import path from "path";
+import fs from "fs";
 import { CONFIG } from "../config.js";
 import { gatherPlayOrSay, playInterruptible } from "../services/tts.js";
 import { getPlayerSession } from "../services/player.js";
@@ -16,14 +18,14 @@ export const FEATURED_ALBUMS = [
         titleHe: "דואה ליפה - להיטים ואלבומים",
         artist: "Dua Lipa",
         tracks: [
-            "Dua Lipa - Levitating",
-            "Dua Lipa - Don't Start Now",
-            "Dua Lipa - Physical",
-            "Dua Lipa - Break My Heart",
-            "Dua Lipa - Dance The Night",
-            "Dua Lipa - New Rules",
-            "Dua Lipa - Houdini",
-            "Dua Lipa - One Kiss"
+            { title: "Dua Lipa - Levitating", file: "dua_lipa_levitating.mp3" },
+            { title: "Dua Lipa - Don't Start Now", file: "dua_lipa_dont_start_now.mp3" },
+            { title: "Dua Lipa - Physical", file: "dua_lipa_physical.mp3" },
+            { title: "Dua Lipa - Break My Heart", file: "dua_lipa_break_my_heart.mp3" },
+            { title: "Dua Lipa - Dance The Night", file: "dua_lipa_dance_the_night.mp3" },
+            { title: "Dua Lipa - New Rules", file: "dua_lipa_new_rules.mp3" },
+            { title: "Dua Lipa - Houdini", file: "dua_lipa_houdini.mp3" },
+            { title: "Dua Lipa - One Kiss", file: "dua_lipa_one_kiss.mp3" }
         ]
     },
     {
@@ -32,14 +34,14 @@ export const FEATURED_ALBUMS = [
         titleHe: "טיילור סוויפט - הלהיטים הגדולים",
         artist: "Taylor Swift",
         tracks: [
-            "Taylor Swift - Cruel Summer",
-            "Taylor Swift - Blank Space",
-            "Taylor Swift - Anti-Hero",
-            "Taylor Swift - Shake It Off",
-            "Taylor Swift - Style",
-            "Taylor Swift - Love Story",
-            "Taylor Swift - Cardigan",
-            "Taylor Swift - I Can Do It With a Broken Heart"
+            { title: "Taylor Swift - Cruel Summer", file: "taylor_swift_cruel_summer.mp3" },
+            { title: "Taylor Swift - Blank Space", file: "taylor_swift_blank_space.mp3" },
+            { title: "Taylor Swift - Anti-Hero", file: "taylor_swift_anti_hero.mp3" },
+            { title: "Taylor Swift - Shake It Off", file: "taylor_swift_shake_it_off.mp3" },
+            { title: "Taylor Swift - Style", file: "taylor_swift_style.mp3" },
+            { title: "Taylor Swift - Love Story", file: "taylor_swift_love_story.mp3" },
+            { title: "Taylor Swift - Cardigan", file: "taylor_swift_cardigan.mp3" },
+            { title: "Taylor Swift - I Can Do It With a Broken Heart", file: "taylor_swift_broken_heart.mp3" }
         ]
     },
     {
@@ -48,12 +50,12 @@ export const FEATURED_ALBUMS = [
         titleHe: "ואלהאלה קולינג והמנונים ויקינגיים",
         artist: "Miracle of Sound & Peyton Parrish",
         tracks: [
-            "Miracle of Sound - Valhalla Calling",
-            "Peyton Parrish - Valhalla Calling",
-            "Miracle of Sound - Valhalla Calling Duet with Peyton Parrish",
-            "Peyton Parrish - Dane",
-            "The Hu - Wolf Totem",
-            "Gealdyr - Valhalla"
+            { title: "Miracle of Sound - Valhalla Calling", file: "valhalla_calling_miracle.mp3" },
+            { title: "Peyton Parrish - Valhalla Calling", file: "valhalla_calling_peyton.mp3" },
+            { title: "Miracle of Sound - Valhalla Calling Duet with Peyton Parrish", file: "valhalla_calling_duet.mp3" },
+            { title: "Peyton Parrish - Dane", file: "peyton_parrish_dane.mp3" },
+            { title: "The Hu - Wolf Totem", file: "the_hu_wolf_totem.mp3" },
+            { title: "Gealdyr - Valhalla", file: "gealdyr_valhalla.mp3" }
         ]
     },
     {
@@ -62,14 +64,14 @@ export const FEATURED_ALBUMS = [
         titleHe: "אלן ווקר - כל השירים המוכרים",
         artist: "Alan Walker",
         tracks: [
-            "Alan Walker - Faded",
-            "Alan Walker - Alone",
-            "Alan Walker - The Spectre",
-            "Alan Walker - On My Way",
-            "Alan Walker - Darkside",
-            "Alan Walker - Sing Me to Sleep",
-            "Alan Walker - All Falls Down",
-            "Alan Walker - Lily"
+            { title: "Alan Walker - Faded", file: "alan_walker_faded.mp3" },
+            { title: "Alan Walker - Alone", file: "alan_walker_alone.mp3" },
+            { title: "Alan Walker - The Spectre", file: "alan_walker_the_spectre.mp3" },
+            { title: "Alan Walker - On My Way", file: "alan_walker_on_my_way.mp3" },
+            { title: "Alan Walker - Darkside", file: "alan_walker_darkside.mp3" },
+            { title: "Alan Walker - Sing Me to Sleep", file: "alan_walker_sing_me_to_sleep.mp3" },
+            { title: "Alan Walker - All Falls Down", file: "alan_walker_all_falls_down.mp3" },
+            { title: "Alan Walker - Lily", file: "alan_walker_lily.mp3" }
         ]
     },
     {
@@ -78,16 +80,16 @@ export const FEATURED_ALBUMS = [
         titleHe: "השירים המושמעים ביותר בעולם בספוטיפיי",
         artist: "Global Chart Toppers",
         tracks: [
-            "Billie Eilish - Birds of a Feather",
-            "Sabrina Carpenter - Espresso",
-            "The Weeknd - Blinding Lights",
-            "Post Malone ft Morgan Wallen - I Had Some Help",
-            "Teddy Swims - Lose Control",
-            "Benson Boone - Beautiful Things",
-            "Hozier - Too Sweet",
-            "Dua Lipa - Illusion",
-            "Coldplay - Viva La Vida",
-            "Harry Styles - As It Was"
+            { title: "Billie Eilish - Birds of a Feather", file: "billie_eilish_birds_of_a_feather.mp3" },
+            { title: "Sabrina Carpenter - Espresso", file: "sabrina_carpenter_espresso.mp3" },
+            { title: "The Weeknd - Blinding Lights", file: "the_weeknd_blinding_lights.mp3" },
+            { title: "Post Malone ft Morgan Wallen - I Had Some Help", file: "post_malone_i_had_some_help.mp3" },
+            { title: "Teddy Swims - Lose Control", file: "teddy_swims_lose_control.mp3" },
+            { title: "Benson Boone - Beautiful Things", file: "benson_boone_beautiful_things.mp3" },
+            { title: "Hozier - Too Sweet", file: "hozier_too_sweet.mp3" },
+            { title: "Dua Lipa - Illusion", file: "dua_lipa_illusion.mp3" },
+            { title: "Coldplay - Viva La Vida", file: "coldplay_viva_la_vida.mp3" },
+            { title: "Harry Styles - As It Was", file: "harry_styles_as_it_was.mp3" }
         ]
     }
 ];
@@ -103,6 +105,40 @@ function getAlbumSession(callSid) {
         });
     }
     return albumSessions.get(callSid);
+}
+
+function startTrackPlayback(callSid, trackObj, r, isEn, user, playlistContext = null) {
+    const title = typeof trackObj === "string" ? trackObj : trackObj.title;
+    const file = typeof trackObj === "object" ? trackObj.file : null;
+    const playerState = getPlayerSession(callSid);
+
+    playerState.type = "music";
+    playerState.title = title;
+    playerState.query = title;
+    playerState.offset = 0;
+    playerState.isPaused = false;
+    playerState.volume = 1.0;
+    playerState.returnUrl = `${CONFIG.BASE_URL}/albums/browse`;
+
+    if (playlistContext) {
+        playerState.playlist = playlistContext;
+    }
+
+    // Check if pre-packaged on disk
+    if (file) {
+        const localCandidate = path.resolve("public/tracks", file);
+        if (fs.existsSync(localCandidate)) {
+            console.log(`[Albums] ⚡ [Call: ${callSid}] Instant disk playback for "${title}" -> ${file}`);
+            playerState.fileUrl = `${CONFIG.BASE_URL}/tracks/${file}`;
+            r.redirect(`${CONFIG.BASE_URL}/player-play`);
+            return;
+        }
+    }
+
+    // Fallback to dynamic resolution
+    console.log(`[Albums] 🔍 [Call: ${callSid}] Dynamic resolution for "${title}"`);
+    searchAndDownloadMusic(callSid, title);
+    r.redirect(`${CONFIG.BASE_URL}/music/wait-loop`);
 }
 
 /**
@@ -181,13 +217,12 @@ router.all("/browse", async (req, res) => {
         return res.type("text/xml").send(r.toString());
     }
 
-    const currentTrack = session.tracks[session.trackIndex];
-    const albumObj = FEATURED_ALBUMS.find(a => a.id === session.albumId);
-    const albumName = isEn ? albumObj?.title : albumObj?.titleHe;
+    const trackObj = session.tracks[session.trackIndex];
+    const trackTitle = typeof trackObj === "string" ? trackObj : trackObj.title;
 
     const prompt = isEn
-        ? `${currentTrack}. Press 5 to play, 6 for next song, 4 for previous song, 1 to play album on shuffle, Star for album menu.`
-        : `${currentTrack}. לחץ 5 להשמעה, 6 לשיר הבא, 4 לשיר הקודם, 1 להשמעה בערבוב, כוכבית לתפריט אלבומים.`;
+        ? `${trackTitle}. Press 5 to play, 6 for next song, 4 for previous song, 1 to play album on shuffle, Star for album menu.`
+        : `${trackTitle}. לחץ 5 להשמעה, 6 לשיר הבא, 4 לשיר הקודם, 1 להשמעה בערבוב, כוכבית לתפריט אלבומים.`;
 
     await gatherPlayOrSay(
         r,
@@ -225,61 +260,47 @@ router.all("/action", async (req, res) => {
         session.trackIndex = 0;
         const currentTrack = session.tracks[0];
 
-        const playerState = getPlayerSession(req.body.CallSid);
-        playerState.type = "music";
-        playerState.title = currentTrack;
-        playerState.query = currentTrack;
-        playerState.returnUrl = `${CONFIG.BASE_URL}/albums/browse`;
-        playerState.playlist = {
+        const playlistContext = {
             name: "Album Shuffle",
             tracks: session.tracks,
             currentIndex: 0
         };
 
-        console.log(`[Albums] 🔀 [Call: ${req.body.CallSid}] Starting shuffle playback with: "${currentTrack}"`);
-        searchAndDownloadMusic(req.body.CallSid, currentTrack);
-
-        const playMsg = isEn ? `Playing on shuffle: ${currentTrack}` : `משמיע בערבוב: ${currentTrack}`;
-        await playInterruptible(r, playMsg, `${CONFIG.BASE_URL}/music/wait-loop`, {
-            voice: isEn ? user.settings?.english_voice : user.settings?.hebrew_voice
-        });
-        r.redirect(`${CONFIG.BASE_URL}/music/wait-loop`);
+        console.log(`[Albums] 🔀 [Call: ${req.body.CallSid}] Starting shuffle playback with: "${currentTrack.title || currentTrack}"`);
+        startTrackPlayback(req.body.CallSid, currentTrack, r, isEn, user, playlistContext);
         return res.type("text/xml").send(r.toString());
     }
 
     if (key === "5") {
-        // Play selected track with sequential autoplay!
+        // Play selected track with sequential continuous autoplay!
         const currentTrack = session.tracks[session.trackIndex];
-        const playerState = getPlayerSession(req.body.CallSid);
-        playerState.type = "music";
-        playerState.title = currentTrack;
-        playerState.query = currentTrack;
-        playerState.returnUrl = `${CONFIG.BASE_URL}/albums/browse`;
-        playerState.playlist = {
-            name: "Album Continuous",
+        const playlistContext = {
+            name: "Album Sequential",
             tracks: session.tracks,
             currentIndex: session.trackIndex
         };
 
-        console.log(`[Albums] ▶️ [Call: ${req.body.CallSid}] Playing track: "${currentTrack}" (Sequential index: ${session.trackIndex})`);
-        searchAndDownloadMusic(req.body.CallSid, currentTrack);
-
-        const playMsg = isEn ? `Playing ${currentTrack}` : `מנגן את ${currentTrack}`;
-        await playInterruptible(r, playMsg, `${CONFIG.BASE_URL}/music/wait-loop`, {
-            voice: isEn ? user.settings?.english_voice : user.settings?.hebrew_voice
-        });
-        r.redirect(`${CONFIG.BASE_URL}/music/wait-loop`);
+        console.log(`[Albums] ▶️ [Call: ${req.body.CallSid}] Playing track: "${currentTrack.title || currentTrack}" (Index: ${session.trackIndex})`);
+        startTrackPlayback(req.body.CallSid, currentTrack, r, isEn, user, playlistContext);
         return res.type("text/xml").send(r.toString());
     }
 
     if (key === "6") {
-        if (session.trackIndex < session.tracks.length - 1) session.trackIndex++;
+        if (session.trackIndex < session.tracks.length - 1) {
+            session.trackIndex++;
+        } else {
+            session.trackIndex = 0; // wrap around
+        }
         r.redirect(`${CONFIG.BASE_URL}/albums/browse`);
         return res.type("text/xml").send(r.toString());
     }
 
     if (key === "4") {
-        if (session.trackIndex > 0) session.trackIndex--;
+        if (session.trackIndex > 0) {
+            session.trackIndex--;
+        } else {
+            session.trackIndex = session.tracks.length - 1; // wrap around
+        }
         r.redirect(`${CONFIG.BASE_URL}/albums/browse`);
         return res.type("text/xml").send(r.toString());
     }

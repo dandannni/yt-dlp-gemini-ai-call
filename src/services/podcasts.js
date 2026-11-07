@@ -37,6 +37,13 @@ export const PODCAST_CATALOG = [
         titleEn: "Hateshuva",
         feedUrl: "https://www.spreaker.com/show/4228834/episodes/feed",
         searchTerm: "התשובה"
+    },
+    {
+        id: 6,
+        title: "Waveform: פודקאסט הטכנולוגיה של MKBHD",
+        titleEn: "Waveform MKBHD Podcast",
+        feedUrl: "https://feeds.megaphone.fm/STU4418364045",
+        searchTerm: "Waveform+MKBHD"
     }
 ];
 

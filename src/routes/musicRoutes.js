@@ -229,7 +229,9 @@ router.all("/wait-loop", async (req, res) => {
         playerState.offset = 0;
         playerState.isPaused = false;
         playerState.volume = 1.0;
-        playerState.returnUrl = `${CONFIG.BASE_URL}/music/menu`;
+        if (!playerState.returnUrl) {
+            playerState.returnUrl = `${CONFIG.BASE_URL}/music/menu`;
+        }
 
         r.redirect(`${CONFIG.BASE_URL}/player-play`);
         return res.type("text/xml").send(r.toString());

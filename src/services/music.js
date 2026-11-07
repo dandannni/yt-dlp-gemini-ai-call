@@ -133,18 +133,21 @@ function downloadAudioToDisk(searchQuery, trackHash) {
 }
 
 /**
- * Tier 4: SoundCloud Fallback (Fast & immune to YouTube bot checks)
+ * Tier 1: SoundCloud Stream (Fast, reliable & immune to YouTube datacenter bot checks)
+ * Uses scsearch6 to fetch candidates, ignores DRM tracks, and skips 30s previews
  */
-function extractSoundCloudStream(searchQuery) {
+export function extractSoundCloudStream(searchQuery) {
     return new Promise((resolve, reject) => {
         const start = Date.now();
         const args = [
             "--no-playlist",
             "--no-check-certificates",
+            "--ignore-errors",
+            "--no-abort-on-error",
             "-f", "bestaudio/best",
             "-g",
-            "--print", "title",
-            `scsearch1:${searchQuery}`
+            "--print", "%(title)s",
+            `scsearch6:${searchQuery}`
         ];
 
         const child = spawn("yt-dlp", args);
@@ -159,18 +162,27 @@ function extractSoundCloudStream(searchQuery) {
             stderr += chunk.toString();
         });
 
-        child.on("close", (code) => {
-            const elapsed = ((Date.now() - start) / 1000).toFixed(1);
-            if (code === 0 && stdout.trim()) {
-                const lines = stdout.trim().split(/\r?\n/).filter(Boolean);
-                const title = lines[0] || searchQuery;
-                const directUrl = lines.find(l => l.startsWith("http://") || l.startsWith("https://"));
-                if (directUrl) {
-                    resolve({ title, url: directUrl, elapsed });
-                    return;
+        child.on("close", () => {
+            const lines = stdout.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+            const candidates = [];
+            for (let i = 0; i < lines.length; i++) {
+                const line = lines[i];
+                if (line.startsWith("http://") || line.startsWith("https://")) {
+                    const title = (i > 0 && !lines[i - 1].startsWith("http")) ? lines[i - 1] : searchQuery;
+                    candidates.push({ title, url: line });
                 }
             }
-            reject(new Error(`SoundCloud exit code ${code}`));
+
+            // Prefer non-preview full tracks
+            const fullTrack = candidates.find(c => !c.url.includes("/preview/"));
+            const chosen = fullTrack || candidates[0];
+
+            if (chosen && chosen.url) {
+                const elapsed = ((Date.now() - start) / 1000).toFixed(1);
+                resolve({ title: chosen.title, url: chosen.url, elapsed });
+            } else {
+                reject(new Error("No playable SoundCloud stream found"));
+            }
         });
 
         child.on("error", (err) => reject(err));
@@ -192,7 +204,7 @@ export async function searchAndDownloadMusic(callSid, query, options = {}) {
 
     console.log(`[Music] 🔍 [Call: ${callSid}] Resolving song: "${cleanQuery}"`);
 
-    // 1. Check local file on disk
+    // 1. Check local file on disk (CONFIG.DOWNLOAD_DIR or public/tracks)
     const localMp3Path = path.resolve(CONFIG.DOWNLOAD_DIR, `track_${trackHash}.mp3`);
     if (fs.existsSync(localMp3Path) && fs.statSync(localMp3Path).size > 100000) {
         console.log(`[Music] ⚡ [Call: ${callSid}] Instant disk cache HIT: "${cleanQuery}"`);
@@ -202,6 +214,28 @@ export async function searchAndDownloadMusic(callSid, query, options = {}) {
             query: cleanQuery
         });
         return;
+    }
+
+    // Check pre-packaged local tracks
+    const publicTracksDir = path.resolve("public/tracks");
+    if (fs.existsSync(publicTracksDir)) {
+        try {
+            const files = fs.readdirSync(publicTracksDir);
+            const cleanLower = cleanQuery.toLowerCase();
+            const matchedFile = files.find(f => {
+                const fLower = f.toLowerCase().replace(/_/g, " ").replace(".mp3", "");
+                return fLower.includes(cleanLower) || cleanLower.includes(fLower);
+            });
+            if (matchedFile) {
+                console.log(`[Music] ⚡ [Call: ${callSid}] Matched local pre-downloaded track: "${matchedFile}"`);
+                musicQueue.set(callSid, {
+                    status: "done",
+                    url: `${CONFIG.BASE_URL}/tracks/${matchedFile}`,
+                    query: cleanQuery
+                });
+                return;
+            }
+        } catch (e) {}
     }
 
     // 2. Check in-memory URL stream cache
@@ -216,32 +250,32 @@ export async function searchAndDownloadMusic(callSid, query, options = {}) {
         return;
     }
 
-    // 3. Multi-tier resolution
+    // 3. Multi-tier resolution: SoundCloud Tier 1 (Immune to bot blocks)
     let resolved = null;
 
-    // Tier 1: Fast YouTube Direct Stream URL (iOS / Android client)
     try {
-        resolved = await extractStreamUrl(cleanQuery, ["--extractor-args", "youtube:player_client=ios,android,tv"]);
+        console.log(`[Music] 🔍 [Call: ${callSid}] Searching SoundCloud for "${cleanQuery}"...`);
+        resolved = await extractSoundCloudStream(cleanQuery);
     } catch (e1) {
-        console.warn(`[Music] ⚠️ Tier 1 (YouTube iOS/Android) bypass failed: ${e1.message}`);
+        console.warn(`[Music] ⚠️ Tier 1 (SoundCloud) failed: ${e1.message}`);
     }
 
-    // Tier 2: YouTube Search with audio keyword & TV/embedded client
+    // Tier 2: YouTube Direct Stream URL (iOS / Android / TV)
     if (!resolved) {
         try {
-            resolved = await extractStreamUrl(`${cleanQuery} audio`, ["--extractor-args", "youtube:player_client=tv_embedded,web_embedded"]);
+            console.log(`[Music] 🔄 [Call: ${callSid}] Trying YouTube iOS/Android client for "${cleanQuery}"...`);
+            resolved = await extractStreamUrl(cleanQuery, ["--extractor-args", "youtube:player_client=ios,android,tv"]);
         } catch (e2) {
-            console.warn(`[Music] ⚠️ Tier 2 (YouTube TV/Embedded) failed: ${e2.message}`);
+            console.warn(`[Music] ⚠️ Tier 2 (YouTube iOS/Android) failed: ${e2.message}`);
         }
     }
 
-    // Tier 3: Instant SoundCloud Fallback (Fast & immune to bot detection)
+    // Tier 3: YouTube Search with audio keyword & TV/embedded client
     if (!resolved) {
         try {
-            console.log(`[Music] 🔄 [Call: ${callSid}] Falling back to SoundCloud for "${cleanQuery}"...`);
-            resolved = await extractSoundCloudStream(cleanQuery);
+            resolved = await extractStreamUrl(`${cleanQuery} audio`, ["--extractor-args", "youtube:player_client=tv_embedded,web_embedded"]);
         } catch (e3) {
-            console.warn(`[Music] ⚠️ Tier 3 (SoundCloud) failed: ${e3.message}`);
+            console.warn(`[Music] ⚠️ Tier 3 (YouTube TV/Embedded) failed: ${e3.message}`);
         }
     }
 
