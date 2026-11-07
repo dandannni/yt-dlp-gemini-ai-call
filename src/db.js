@@ -101,7 +101,7 @@ export async function getUser(phone) {
             if (!doc.settings.model || doc.settings.model.includes("1.5")) {
                 doc.settings.model = "gemini-2.5-flash";
             }
-            if (!doc.settings.english_voice || doc.settings.english_voice === "en-US-ChristopherNeural") {
+            if (!doc.settings.english_voice || doc.settings.english_voice.includes("Christopher")) {
                 doc.settings.english_voice = "en-US-JennyNeural";
             }
             if (!doc.settings.search_engine || doc.settings.search_engine.startsWith("ytsearch")) {
@@ -125,7 +125,7 @@ export async function getUser(phone) {
     if (!localUser.settings.model || localUser.settings.model.includes("1.5")) {
         localUser.settings.model = "gemini-2.5-flash";
     }
-    if (!localUser.settings.english_voice || localUser.settings.english_voice === "en-US-ChristopherNeural") {
+    if (!localUser.settings.english_voice || localUser.settings.english_voice.includes("Christopher")) {
         localUser.settings.english_voice = "en-US-JennyNeural";
     }
     if (!localUser.settings.search_engine || localUser.settings.search_engine.startsWith("ytsearch")) {

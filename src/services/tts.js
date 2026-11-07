@@ -25,7 +25,13 @@ export async function generateTTS(text, options = {}) {
     if (!cleanText) return null;
 
     const isHeb = isHebrewText(cleanText);
-    const voice = options.voice || (isHeb ? (options.hebrew_voice || VOICES.HEBREW.Hila) : (options.english_voice || VOICES.ENGLISH.Jenny));
+    let voice = options.voice;
+    if (isHeb && voice && voice.startsWith("en-")) {
+        // English neural voices cannot pronounce Hebrew characters and drop them silently.
+        voice = options.hebrew_voice || VOICES.HEBREW.Hila;
+    } else if (!voice) {
+        voice = isHeb ? (options.hebrew_voice || VOICES.HEBREW.Hila) : (options.english_voice || VOICES.ENGLISH.Jenny);
+    }
     const rate = options.rate || "+0%";
     const isDynamic = options.isDynamic || false;
 

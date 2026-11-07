@@ -172,7 +172,7 @@ async function downloadTwilioAudio(recordingUrl) {
         headers["Authorization"] = "Basic " + Buffer.from(`${CONFIG.TWILIO_ACCOUNT_SID}:${CONFIG.TWILIO_AUTH_TOKEN}`).toString("base64");
     }
 
-    for (let attempt = 1; attempt <= 4; attempt++) {
+    for (let attempt = 1; attempt <= 5; attempt++) {
         for (const candidate of candidateUrls) {
             try {
                 let res = await fetch(candidate, { headers });
@@ -193,7 +193,7 @@ async function downloadTwilioAudio(recordingUrl) {
                 // proceed to next candidate
             }
         }
-        if (attempt < 4) await new Promise(r => setTimeout(r, attempt * 400));
+        if (attempt < 5) await new Promise(r => setTimeout(r, 600));
     }
     return null;
 }
@@ -246,12 +246,21 @@ router.all("/process-speech", async (req, res) => {
     }
 
     if (!queryText) {
-        console.warn(`[Chat] ⚠️ [Call: ${req.body.CallSid}] Could not transcribe user speech`);
-        const noSpeechMsg = isEn ? "Could not understand speech. Please try again." : "לא הצלחתי לזהות דיבור. אנא נסה שוב.";
-        await playInterruptible(r, noSpeechMsg, `${CONFIG.BASE_URL}/chat/menu`, {
+        console.warn(`[Chat] ⚠️ [Call: ${req.body.CallSid}] Could not transcribe user speech. Re-prompting in session...`);
+        const retryPrompt = isEn
+            ? "Could not understand speech. Speak after the tone, and press pound when finished."
+            : "לא הצלחתי לזהות דיבור. אנא דבר לאחר הצפצוף, ולסיום לחץ סולמית.";
+        await playInterruptible(r, retryPrompt, `${CONFIG.BASE_URL}/chat/record-prompt`, {
             voice: isEn ? user.settings?.english_voice : user.settings?.hebrew_voice
         });
-        r.redirect(`${CONFIG.BASE_URL}/chat/menu`);
+        r.record({
+            action: `${CONFIG.BASE_URL}/chat/process-speech`,
+            method: "POST",
+            maxLength: 300,
+            playBeep: true,
+            timeout: 45,
+            finishOnKey: "#"
+        });
         return res.type("text/xml").send(r.toString());
     }
 

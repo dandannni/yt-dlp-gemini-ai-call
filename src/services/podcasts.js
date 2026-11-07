@@ -191,63 +191,71 @@ export async function getPodcastEpisodes(podcastId) {
 }
 
 /**
- * Downloads a podcast episode via FFmpeg with -vn (video stripping) and -c:a copy
+ * Downloads a podcast episode via fast Node streaming fetch with redirect following
  */
-function downloadPodcastEpisode(url, outputPath) {
-    return new Promise((resolve, reject) => {
-        const child = spawn("ffmpeg", [
-            "-y",
-            "-user_agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-            "-reconnect", "1",
-            "-reconnect_streamed", "1",
-            "-reconnect_delay_max", "5",
-            "-i", url,
-            "-vn",
-            "-c:a", "copy",
-            outputPath
-        ]);
+async function downloadPodcastEpisode(url, outputPath) {
+    const tempPath = `${outputPath}.tmp`;
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 90000); // 90s safety timeout
 
-        child.on("close", (code) => {
-            if (code === 0 && fs.existsSync(outputPath) && fs.statSync(outputPath).size > 10000) {
-                resolve(true);
-            } else {
-                // Fallback transcode if direct copy fails on non-standard stream
-                console.warn(`[Podcast Sync] -c:a copy returned ${code}, attempting fallback transcode...`);
-                const transcodeChild = spawn("ffmpeg", [
-                    "-y",
-                    "-user_agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
-                    "-i", url,
-                    "-vn",
-                    "-c:a", "libmp3lame",
-                    "-q:a", "4",
-                    outputPath
-                ]);
-                transcodeChild.on("close", (tCode) => {
-                    if (tCode === 0 && fs.existsSync(outputPath) && fs.statSync(outputPath).size > 10000) {
-                        resolve(true);
-                    } else {
-                        reject(new Error("ffmpeg transcode exit code " + tCode));
-                    }
-                });
-                transcodeChild.on("error", reject);
-            }
+    try {
+        const res = await fetch(url, {
+            headers: {
+                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+                "Accept": "*/*"
+            },
+            redirect: "follow",
+            signal: controller.signal
         });
 
-        child.on("error", reject);
-    });
+        if (!res.ok) {
+            throw new Error(`HTTP ${res.status} ${res.statusText}`);
+        }
+
+        const dest = fs.createWriteStream(tempPath);
+        const reader = res.body.getReader();
+
+        while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            dest.write(value);
+        }
+        dest.end();
+
+        await new Promise((resolve, reject) => {
+            dest.on("finish", resolve);
+            dest.on("error", reject);
+        });
+
+        clearTimeout(timeout);
+
+        if (fs.existsSync(tempPath) && fs.statSync(tempPath).size > 100000) {
+            if (fs.existsSync(outputPath)) {
+                try { fs.unlinkSync(outputPath); } catch (_) {}
+            }
+            fs.renameSync(tempPath, outputPath);
+            return true;
+        } else {
+            throw new Error("Downloaded file too small");
+        }
+    } catch (err) {
+        clearTimeout(timeout);
+        try { if (fs.existsSync(tempPath)) fs.unlinkSync(tempPath); } catch (_) {}
+        throw err;
+    }
 }
 
 /**
  * Background Service: Caches the single latest episode of each podcast to local disk.
- * Drops any video/cover art stream (-vn -c:a copy) for instant 0ms streaming & seeking.
  * When a new episode is detected, overwrites the old one so disk space is strictly bounded.
+ * Syncs in parallel with fast streaming Node fetch for 0ms telephony playback.
  */
 export async function syncLatestPodcastEpisodes() {
     console.log("[Podcast Sync] 🔄 Checking and syncing latest podcast episodes to local disk cache...");
-    for (const podcast of PODCAST_CATALOG) {
+    const syncTasks = PODCAST_CATALOG.map(async (podcast) => {
         try {
             const episodes = await getPodcastEpisodes(podcast.id);
-            if (!episodes || episodes.length === 0) continue;
+            if (!episodes || episodes.length === 0) return;
 
             const latestEp = episodes[0];
             const metaFilename = `podcast_${podcast.id}.json`;
@@ -279,7 +287,7 @@ export async function syncLatestPodcastEpisodes() {
                 console.log(`[Podcast Sync] ✅ Successfully cached ${podcast.titleEn} to ${audioFilename} (${(fs.statSync(audioPath).size / 1024 / 1024).toFixed(1)} MB)`);
             }
 
-            // Pre-warm the static TTS announcement prompts for this latest episode (Jenny in English, Hila in Hebrew)
+            // Pre-warm the static TTS announcement prompts for this latest episode
             const enPrompt = `Episode: ${latestEp.title}. Press 5 to play, 6 for next episode, 4 for previous episode, Star for menu.`;
             const hePrompt = `פרק: ${latestEp.title}. לחץ 5 להאזנה, 6 לפרק הבא, 4 לקודם, כוכבית לתפריט.`;
             generateTTS(enPrompt, { isDynamic: false, voice: VOICES.ENGLISH.Jenny }).catch(() => {});
@@ -287,6 +295,8 @@ export async function syncLatestPodcastEpisodes() {
         } catch (err) {
             console.error(`[Podcast Sync] ❌ Failed syncing ${podcast.titleEn}:`, err.message);
         }
-    }
+    });
+
+    await Promise.allSettled(syncTasks);
     console.log("[Podcast Sync] ✨ Podcast episode sync completed.");
 }

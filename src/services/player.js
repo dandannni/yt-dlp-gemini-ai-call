@@ -102,6 +102,24 @@ export async function handleStreamAudio(req, res) {
     res.setHeader("Pragma", "no-cache");
     res.setHeader("Expires", "0");
     res.setHeader("Transfer-Encoding", "chunked");
+    if (typeof res.flushHeaders === "function") {
+        res.flushHeaders(); // Satisfies Cloudflare/Render 30s initial response timeout instantly
+    }
+
+    let streamSource = fileUrl;
+    if (!localFilePath && (fileUrl.startsWith("http://") || fileUrl.startsWith("https://"))) {
+        try {
+            const headCheck = await fetch(fileUrl, {
+                method: "HEAD",
+                headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36" },
+                redirect: "follow",
+                signal: AbortSignal.timeout(4000)
+            });
+            if (headCheck.ok && headCheck.url) {
+                streamSource = headCheck.url;
+            }
+        } catch (_) {}
+    }
 
     let ffmpegArgs = [];
     if (localFilePath) {
@@ -119,7 +137,7 @@ export async function handleStreamAudio(req, res) {
         if (offset > 0) {
             ffmpegArgs.push("-ss", offset.toString());
         }
-        ffmpegArgs.push("-i", fileUrl);
+        ffmpegArgs.push("-i", streamSource);
     }
 
     if (volume !== 1.0) {
@@ -128,6 +146,7 @@ export async function handleStreamAudio(req, res) {
 
     ffmpegArgs.push(
         "-vn", // CRITICAL: Skip embedded album artwork/video to prevent hang & 30s timeout
+        "-map", "0:a:0", // Strictly map only the first audio stream
         "-c:a", "libmp3lame",
         "-q:a", "4",
         "-ac", "1",
