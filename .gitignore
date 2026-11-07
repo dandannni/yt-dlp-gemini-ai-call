@@ -17,11 +17,12 @@ npm-debug.log*
 # Local notes/backups
 *.txt
 
-# Downloaded music & audio files
-tmp/
-/tmp/*
+# Downloaded music & audio files (keep Git repository light and clean)
+*.mp3
 *.webm
 *.m4a
-
-# Keep featured tracks in the repository for instant offline playback
-!public/tracks/*.mp3
+tmp/
+/tmp/*
+public/tracks/
+public/*.mp3
+scripts/

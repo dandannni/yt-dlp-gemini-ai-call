@@ -16,7 +16,8 @@ import {
     handlePlayerAction,
     handlePlayerVolume,
     handlePlayerSave,
-    handlePlayerPostFinish
+    handlePlayerPostFinish,
+    verifyStreamToken
 } from "./src/services/player.js";
 
 // Route Modules
@@ -53,6 +54,18 @@ app.get("/", (req, res) => {
 // ------------------------------------------------------------------------------
 function serveAudioFile(req, res) {
     const filename = req.params.filename;
+
+    // Security Whitelist: Pre-rendered IVR voice prompts (prompt_*.mp3) are allowed for Twilio IVR,
+    // but music tracks require a verified active telephony call token to block public internet access.
+    if (!filename.startsWith("prompt_")) {
+        const callSid = req.query.callSid;
+        const token = req.query.token;
+        if (!verifyStreamToken(callSid, token)) {
+            console.warn(`[Security] 🚫 Blocked direct track access: ${filename} from IP ${req.ip}`);
+            return res.status(403).send("403 Forbidden: Audio is strictly accessible via active whitelisted phone calls.");
+        }
+    }
+
     let filePath = path.resolve(CONFIG.DOWNLOAD_DIR, filename);
     if (!fs.existsSync(filePath)) {
         filePath = path.resolve("public/tracks", filename);

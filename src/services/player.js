@@ -1,12 +1,34 @@
 import { spawn } from "child_process";
 import path from "path";
 import fs from "fs";
+import crypto from "crypto";
 import twilio from "twilio";
 import { CONFIG } from "../config.js";
 import { gatherPlayOrSay, playInterruptible, playMessage } from "./tts.js";
 import { saveLikedSong, addToPlaylist, getUser } from "../db.js";
 
 const VoiceResponse = twilio.twiml.VoiceResponse;
+const STREAM_SECRET = CONFIG.TWILIO_AUTH_TOKEN || "voice-os-telephony-security-secret";
+
+export function generateStreamToken(callSid, timestamp = Date.now()) {
+    const payload = `${callSid}:${timestamp}`;
+    const hmac = crypto.createHmac("sha256", STREAM_SECRET).update(payload).digest("hex").slice(0, 16);
+    return `${timestamp}.${hmac}`;
+}
+
+export function verifyStreamToken(callSid, token) {
+    if (!token || !callSid) return false;
+    const [timestampStr, providedHmac] = token.split(".");
+    const timestamp = parseInt(timestampStr);
+    if (!timestamp || isNaN(timestamp)) return false;
+
+    // Token valid for 2 hours (covers any active call session)
+    if (Date.now() - timestamp > 2 * 60 * 60 * 1000) return false;
+
+    const payload = `${callSid}:${timestamp}`;
+    const expectedHmac = crypto.createHmac("sha256", STREAM_SECRET).update(payload).digest("hex").slice(0, 16);
+    return expectedHmac === providedHmac;
+}
 
 // Active playback sessions map: callSid -> state object
 export const playerSessions = new Map();
@@ -34,11 +56,22 @@ export function getPlayerSession(callSid) {
  */
 export function handleStreamAudio(req, res) {
     const fileUrl = req.query.url;
+    const callSid = req.query.callSid;
+    const token = req.query.token;
     const offset = Math.max(0, parseFloat(req.query.offset) || 0);
     const volume = Math.max(0.1, parseFloat(req.query.volume) || 1.0);
 
     if (!fileUrl) {
         return res.status(400).send("Missing audio url");
+    }
+
+    // Security Whitelist & Token Verification
+    const isTokenValid = verifyStreamToken(callSid, token);
+    const session = callSid ? playerSessions.get(callSid) : null;
+
+    if (!isTokenValid || !session) {
+        console.warn(`[Security] 🚫 Blocked unauthorized stream attempt: IP ${req.ip || "unknown"}`);
+        return res.status(403).send("403 Forbidden: Audio is strictly accessible via active whitelisted phone calls.");
     }
 
     // Resolve local file if URL points to our own audio storage
@@ -144,7 +177,8 @@ export async function handlePlayerPlay(req, res) {
 
     session.startTime = Date.now();
     const cb = Date.now();
-    const streamUrl = `${CONFIG.BASE_URL}/stream-audio?url=${encodeURIComponent(session.fileUrl)}&offset=${session.offset}&volume=${session.volume || 1.0}&_cb=${cb}`;
+    const token = generateStreamToken(req.body.CallSid);
+    const streamUrl = `${CONFIG.BASE_URL}/stream-audio?url=${encodeURIComponent(session.fileUrl)}&callSid=${encodeURIComponent(req.body.CallSid)}&token=${token}&offset=${session.offset}&volume=${session.volume || 1.0}&_cb=${cb}`;
 
     console.log(`[Player] ▶️ [Call: ${req.body.CallSid}] Playing: "${session.title || session.query}" from ${session.offset.toFixed(1)}s`);
 
