@@ -73,7 +73,7 @@ router.all("/menu-action", async (req, res) => {
             ? "Say the song name or artist after the beep, then press pound." 
             : "אמור את שם השיר או האמן לאחר הצפצוף, ולחץ סולמית.";
         
-        await playInterruptible(r, speakPrompt, `${CONFIG.BASE_URL}/music/record-search`, {
+        await playInterruptible(r, speakPrompt, `${CONFIG.BASE_URL}/music/menu`, {
             voice: isEn ? user.settings?.english_voice : user.settings?.hebrew_voice
         });
 
@@ -121,8 +121,8 @@ router.all("/menu-action", async (req, res) => {
     }
 
     if (key === "5") {
-        await updateUserSettings(caller, { search_engine: "ytsearch1:" });
-        const msg = isEn ? "High-speed YouTube engine is active." : "מנוע יוטיוב המהיר פעיל.";
+        await updateUserSettings(caller, { search_engine: "scsearch6:" });
+        const msg = isEn ? "High-speed SoundCloud engine is active." : "מנוע סאונדקלאוד המהיר פעיל.";
         await playInterruptible(r, msg, `${CONFIG.BASE_URL}/music/menu`, {
             voice: isEn ? user.settings?.english_voice : user.settings?.hebrew_voice
         });
@@ -154,14 +154,18 @@ router.all("/process-search", async (req, res) => {
 
     if (!query && recordingUrl) {
         let base64Audio = null;
-        try {
-            const authHeader = "Basic " + Buffer.from(`${CONFIG.TWILIO_ACCOUNT_SID}:${CONFIG.TWILIO_AUTH_TOKEN}`).toString("base64");
-            const fetchRes = await fetch(recordingUrl + ".mp3", { headers: { Authorization: authHeader } });
-            if (fetchRes.ok) {
-                base64Audio = Buffer.from(await fetchRes.arrayBuffer()).toString("base64");
+        for (let attempt = 1; attempt <= 3; attempt++) {
+            try {
+                const authHeader = "Basic " + Buffer.from(`${CONFIG.TWILIO_ACCOUNT_SID}:${CONFIG.TWILIO_AUTH_TOKEN}`).toString("base64");
+                const fetchRes = await fetch(recordingUrl + ".mp3", { headers: { Authorization: authHeader } });
+                if (fetchRes.ok) {
+                    base64Audio = Buffer.from(await fetchRes.arrayBuffer()).toString("base64");
+                    break;
+                }
+            } catch (e) {
+                console.error(`[Music] ❌ Recording download attempt ${attempt} error:`, e.message);
             }
-        } catch (e) {
-            console.error(`[Music] ❌ Recording download error:`, e.message);
+            if (attempt < 3) await new Promise(res => setTimeout(res, 500));
         }
 
         const intentData = base64Audio ? await analyzeAudioIntent(base64Audio, user.settings?.model) : null;
@@ -190,8 +194,8 @@ router.all("/process-search", async (req, res) => {
     await saveMusicHistory(caller, query);
     searchAndDownloadMusic(req.body.CallSid, query, { isLong });
 
-    // Static pre-cached transition prompt (0 ms TTS latency!)
-    const searchPrompt = isEn ? "Searching for your song now..." : "מחפש את השיר כעת...";
+    // Dynamic prompt speaking recognized song query aloud!
+    const searchPrompt = isEn ? `Searching for ${query}...` : `מחפש את ${query}...`;
     await playInterruptible(r, searchPrompt, `${CONFIG.BASE_URL}/music/wait-loop`, {
         voice: isEn ? user.settings?.english_voice : user.settings?.hebrew_voice
     });

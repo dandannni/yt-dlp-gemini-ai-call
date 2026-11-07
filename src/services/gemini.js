@@ -38,13 +38,11 @@ const ROUTER_TOOL = {
     }]
 };
 
-// Supported Gemini Models for User Selection
+// Supported Gemini Models for User Selection (Strictly Gemini 2.x - Gemini 1.5 fully purged)
 export const AVAILABLE_MODELS = [
     { id: "gemini-2.5-flash", name: "Gemini 2.5 Flash", nameHe: "ג'מיני 2.5 פלאש" },
     { id: "gemini-2.5-pro", name: "Gemini 2.5 Pro", nameHe: "ג'מיני 2.5 פרו" },
-    { id: "gemini-2.0-flash", name: "Gemini 2.0 Flash", nameHe: "ג'מיני 2.0 פלאש" },
-    { id: "gemini-1.5-flash", name: "Gemini 1.5 Flash", nameHe: "ג'מיני 1.5 פלאש" },
-    { id: "gemini-1.5-pro", name: "Gemini 1.5 Pro", nameHe: "ג'מיני 1.5 פרו" }
+    { id: "gemini-2.0-flash", name: "Gemini 2.0 Flash", nameHe: "ג'מיני 2.0 פלאש" }
 ];
 
 /**
@@ -57,16 +55,15 @@ export async function analyzeAudioIntent(base64Audio, preferredModel = "gemini-2
         return null;
     }
 
+    const cleanPreferred = (preferredModel && !preferredModel.includes("1.5")) ? preferredModel : "gemini-2.5-flash";
     const modelsToTry = [
-        preferredModel,
+        cleanPreferred,
         "gemini-2.5-flash",
         "gemini-2.0-flash",
-        "gemini-1.5-flash",
-        "gemini-2.5-pro",
-        "gemini-1.5-pro"
-    ].filter((m, idx, arr) => m && arr.indexOf(m) === idx);
+        "gemini-2.5-pro"
+    ].filter((m, idx, arr) => m && !m.includes("1.5") && arr.indexOf(m) === idx);
 
-    console.log(`[Gemini] 🧠 Routing audio intent (Preferred: ${preferredModel}, ${CONFIG.GEMINI_KEYS.length} keys available)...`);
+    console.log(`[Gemini] 🧠 Routing audio intent (Preferred: ${cleanPreferred}, ${CONFIG.GEMINI_KEYS.length} keys available)...`);
 
     for (const modelName of modelsToTry) {
         for (let keyIdx = 0; keyIdx < CONFIG.GEMINI_KEYS.length; keyIdx++) {
@@ -78,16 +75,30 @@ export async function analyzeAudioIntent(base64Audio, preferredModel = "gemini-2
                     model: modelName,
                     tools: [ROUTER_TOOL],
                     systemInstruction: ROUTER_PROMPT
-                });
+                }, { apiVersion: "v1beta" });
 
                 const result = await model.generateContent([
                     { inlineData: { mimeType: "audio/mp3", data: base64Audio } }
                 ]);
 
                 const call = result.response.functionCalls()?.[0];
-                if (call && call.name === "route_request") {
+                if (call && call.name === "route_request" && call.args?.query) {
                     console.log(`[Gemini] 🎯 Audio Intent via Key #${keyIdx + 1} (${modelName}): "${call.args.intent}", Query: "${call.args.query}"`);
                     return call.args;
+                }
+
+                // Text fallback if tool call was not directly invoked
+                const rawText = result.response.text?.()?.trim();
+                if (rawText) {
+                    console.log(`[Gemini] 📝 Model text response (no tool call): "${rawText}"`);
+                    try {
+                        const jsonMatch = rawText.match(/\{[\s\S]*\}/);
+                        if (jsonMatch) {
+                            const parsed = JSON.parse(jsonMatch[0]);
+                            if (parsed.query) return parsed;
+                        }
+                    } catch (_) {}
+                    return { intent: "music", query: rawText.replace(/[*_#`"]/g, "").trim() };
                 }
             } catch (e) {
                 if (e.message.includes("429")) {
@@ -110,7 +121,8 @@ export async function chatWithGemini(phone, userInputText, customHistory = null)
     const isEn = user.settings?.language !== "he";
     const presetKey = user.settings?.system_prompt_preset || "default";
     const systemPrompt = SYSTEM_PRESETS[presetKey] || SYSTEM_PRESETS.default;
-    const preferredModel = user.settings?.model || "gemini-2.5-flash";
+    const rawPreferred = user.settings?.model || "gemini-2.5-flash";
+    const preferredModel = rawPreferred.includes("1.5") ? "gemini-2.5-flash" : rawPreferred;
 
     await saveChatHistory(phone, "user", userInputText);
     const history = customHistory || (await getUser(phone)).chat_history || [];
@@ -119,10 +131,8 @@ export async function chatWithGemini(phone, userInputText, customHistory = null)
         preferredModel,
         "gemini-2.5-flash",
         "gemini-2.5-pro",
-        "gemini-2.0-flash",
-        "gemini-1.5-flash",
-        "gemini-1.5-pro"
-    ].filter((m, idx, arr) => m && arr.indexOf(m) === idx);
+        "gemini-2.0-flash"
+    ].filter((m, idx, arr) => m && !m.includes("1.5") && arr.indexOf(m) === idx);
 
     console.log(`[Gemini] 💬 Chatting with model "${preferredModel}" across ${CONFIG.GEMINI_KEYS.length} keys...`);
 
@@ -136,7 +146,7 @@ export async function chatWithGemini(phone, userInputText, customHistory = null)
                     model: modelName,
                     tools: [{ googleSearch: {} }],
                     systemInstruction: systemPrompt
-                });
+                }, { apiVersion: "v1beta" });
 
                 const prevTurns = history.slice(0, -1);
                 const chat = model.startChat({ history: prevTurns });
@@ -173,14 +183,15 @@ export async function summarizeChatSoFar(phone) {
         return isEn ? "There is no conversation history to summarize yet." : "אין עדיין היסטוריית שיחה לסכם.";
     }
 
-    const preferredModel = user.settings?.model || "gemini-2.5-flash";
-    const modelsToTry = [preferredModel, "gemini-2.0-flash", "gemini-1.5-flash"];
+    const rawPreferred = user.settings?.model || "gemini-2.5-flash";
+    const preferredModel = rawPreferred.includes("1.5") ? "gemini-2.5-flash" : rawPreferred;
+    const modelsToTry = [preferredModel, "gemini-2.5-flash", "gemini-2.0-flash"].filter((m, idx, arr) => !m.includes("1.5") && arr.indexOf(m) === idx);
 
     for (const modelName of modelsToTry) {
         for (const key of CONFIG.GEMINI_KEYS) {
             const genAI = new GoogleGenerativeAI(key);
             try {
-                const model = genAI.getGenerativeModel({ model: modelName });
+                const model = genAI.getGenerativeModel({ model: modelName }, { apiVersion: "v1beta" });
                 const prompt = isEn
                     ? `Summarize the key points of this phone conversation in 1-2 clear, spoken sentences:\n${JSON.stringify(history)}`
                     : `סכם במשפט או שניים קצרים וברורים בעברית את עיקרי השיחה שהתקיימה עד כה:\n${JSON.stringify(history)}`;

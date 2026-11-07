@@ -142,6 +142,8 @@ export function extractSoundCloudStream(searchQuery) {
         const args = [
             "--no-playlist",
             "--no-check-certificates",
+            "--force-ipv4",
+            "--socket-timeout", "10",
             "--ignore-errors",
             "--no-abort-on-error",
             "-f", "bestaudio/best",
@@ -258,6 +260,15 @@ export async function searchAndDownloadMusic(callSid, query, options = {}) {
         resolved = await extractSoundCloudStream(cleanQuery);
     } catch (e1) {
         console.warn(`[Music] ⚠️ Tier 1 (SoundCloud) failed: ${e1.message}`);
+    }
+
+    if (!resolved) {
+        try {
+            console.log(`[Music] 🔄 [Call: ${callSid}] Retrying SoundCloud for "${cleanQuery} audio"...`);
+            resolved = await extractSoundCloudStream(`${cleanQuery} audio`);
+        } catch (e1b) {
+            console.warn(`[Music] ⚠️ Tier 1b (SoundCloud retry) failed: ${e1b.message}`);
+        }
     }
 
     // Tier 2: YouTube Direct Stream URL (iOS / Android / TV)

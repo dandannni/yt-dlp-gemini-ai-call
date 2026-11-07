@@ -179,14 +179,18 @@ router.all("/process-speech", async (req, res) => {
     if (!queryText && recordingUrl) {
         console.log(`[Chat] 🎙️ [Call: ${req.body.CallSid}] Speech recording received: ${recordingUrl}`);
         let base64Audio = null;
-        try {
-            const authHeader = "Basic " + Buffer.from(`${CONFIG.TWILIO_ACCOUNT_SID}:${CONFIG.TWILIO_AUTH_TOKEN}`).toString("base64");
-            const fetchRes = await fetch(recordingUrl + ".mp3", { headers: { Authorization: authHeader } });
-            if (fetchRes.ok) {
-                base64Audio = Buffer.from(await fetchRes.arrayBuffer()).toString("base64");
+        for (let attempt = 1; attempt <= 3; attempt++) {
+            try {
+                const authHeader = "Basic " + Buffer.from(`${CONFIG.TWILIO_ACCOUNT_SID}:${CONFIG.TWILIO_AUTH_TOKEN}`).toString("base64");
+                const fetchRes = await fetch(recordingUrl + ".mp3", { headers: { Authorization: authHeader } });
+                if (fetchRes.ok) {
+                    base64Audio = Buffer.from(await fetchRes.arrayBuffer()).toString("base64");
+                    break;
+                }
+            } catch (e) {
+                console.error(`[Chat] ❌ Fetch recording attempt ${attempt} error:`, e.message);
             }
-        } catch (e) {
-            console.error(`[Chat] ❌ Fetch recording error:`, e.message);
+            if (attempt < 3) await new Promise(res => setTimeout(res, 500));
         }
 
         intentData = base64Audio ? await analyzeAudioIntent(base64Audio, user.settings?.model) : null;
@@ -604,8 +608,8 @@ router.all("/models-menu", async (req, res) => {
     console.log(`[Settings] 🤖 [Call: ${req.body.CallSid}] Opening Model Menu (Current: ${currentModel})`);
 
     const prompt = isEn
-        ? `AI Model Menu. Current model is ${currentModel}. Press 1 for Gemini 2.5 Flash, 2 for Gemini 2.5 Pro, 3 for Gemini 2.0 Flash, 4 for Gemini 1.5 Flash, 5 for Gemini 1.5 Pro, Star to return.`
-        : `תפריט מודלים. המודל הנוכחי הוא ${currentModel}. לחץ 1 לג'מיני 2.5 פלאש, 2 לג'מיני 2.5 פרו, 3 לג'מיני 2.0 פלאש, 4 לג'מיני 1.5 פלאש, 5 לג'מיני 1.5 פרו, כוכבית לחזרה.`;
+        ? `AI Model Menu. Current model is ${currentModel}. Press 1 for Gemini 2.5 Flash, 2 for Gemini 2.5 Pro, 3 for Gemini 2.0 Flash, Star to return.`
+        : `תפריט מודלים. המודל הנוכחי הוא ${currentModel}. לחץ 1 לג'מיני 2.5 פלאש, 2 לג'מיני 2.5 פרו, 3 לג'מיני 2.0 פלאש, כוכבית לחזרה.`;
 
     await gatherPlayOrSay(
         r,
@@ -640,9 +644,7 @@ router.all("/models-action", async (req, res) => {
     const modelMap = {
         "1": "gemini-2.5-flash",
         "2": "gemini-2.5-pro",
-        "3": "gemini-2.0-flash",
-        "4": "gemini-1.5-flash",
-        "5": "gemini-1.5-pro"
+        "3": "gemini-2.0-flash"
     };
 
     const selectedModel = modelMap[key];
