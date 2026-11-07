@@ -67,7 +67,7 @@ export async function generateTTS(text, options = {}) {
         const filename = `tts_${id}.mp3`;
         const outputPath = path.resolve(CONFIG.DOWNLOAD_DIR, filename);
 
-        console.log(`[TTS] 🎙️ Generating conversational speech (${voice}): "${cleanText.slice(0, 50)}..."`);
+        console.log(`[TTS] 🎙️ Generating speech (${voice}): "${cleanText.slice(0, 50)}..."`);
 
         const args = ["--text", cleanText, "--voice", voice, "--rate", rate, "--write-media", outputPath];
         const child = spawn("edge-tts", args);
@@ -137,40 +137,60 @@ export async function playInterruptible(r, text, actionUrl, userOptions = {}) {
 }
 
 /**
+ * Twilio Helper: Plays full audio confirmation then cleanly proceeds (No Gather timeout 0 crash)
+ */
+export async function playMessage(r, text, userOptions = {}) {
+    const ttsFile = await generateTTS(text, { ...userOptions, isDynamic: false });
+    if (ttsFile) {
+        r.play(`${CONFIG.BASE_URL}/audio/${ttsFile}`);
+    } else {
+        r.say({ language: isHebrewText(text) ? "he-IL" : "en-US" }, text);
+    }
+}
+
+/**
  * Pre-cache standard IVR prompts on startup so callers get instant 0ms responses
  */
 export async function warmupStaticPrompts() {
     console.log("[TTS] ⚡ Warming up static prompt audio cache in background...");
     const englishPrompts = [
-        "Welcome to Voice OS. Press 1 for AI Assistant, 2 for Music, 3 for Podcasts, 4 for News, or 0 for Settings.",
-        "Music Menu. Press 1 to search for a song, 2 for history, 3 for saved songs, 4 for playlists, Star for main menu.",
+        "Welcome to Voice OS. Press 1 for AI Assistant, 2 for Music, 3 for Podcasts, 4 for News, 7 for Featured Albums, or 0 for Settings.",
+        "Featured Albums. Press 1 for Dua Lipa, 2 for Taylor Swift, 3 for Valhalla Calling, 4 for Alan Walker, 5 for Spotify Global Top Hits, Star for main menu.",
+        "Music Menu. Press 1 to search for a song, 2 for history, 3 for saved songs, 4 for playlists, 5 for search settings, Star for main menu.",
         "AI Assistant. Press 1 for a new chat, 2 to continue recent chat, 3 for saved chats, 4 for settings, Star for main menu.",
         "Podcasts. Press 1 for Osim Historia, 2 for Bizman Sheavadtem, 3 for Ehad Bayom, 4 for Osim Technologia, 5 for Hateshuva, Star for main menu.",
         "Say the song name or artist after the beep, then press pound.",
-        "Speak after the tone. Press pound when finished.",
+        "Speak after the tone, then press pound when finished.",
         "Searching for your song now...",
         "Finished. Press 8 to save, or Star for menu.",
         "Paused. Press 5 to resume, or Star for menu.",
         "Could not find the song. Please try another search.",
         "Could not understand speech. Please try again.",
         "1 to continue, 3 to save, 4 for previous turn, 6 for next turn, 7 for summary, Star for menu.",
-        "Song saved to favorites."
+        "Song saved to favorites.",
+        "Added to playlist.",
+        "Volume menu. Press 4 for louder, 6 for softer, 5 to resume.",
+        "Save menu. Press 1 for favorites, 2 for playlists, Star to cancel."
     ];
 
     const hebrewPrompts = [
-        "שלום. 1 לשיחה עם בינה מלאכותית, 2 למוזיקה, 3 לפודקאסטים, 4 למבזקי חדשות, או 0 להגדרות.",
-        "מוזיקה: 1 לחיפוש שיר, 2 להיסטוריה, 3 לשירים שמורים, 4 לפלייליסטים, כוכבית לתפריט הראשי.",
+        "שלום. 1 לשיחה עם בינה מלאכותית, 2 למוזיקה, 3 לפודקאסטים, 4 למבזקי חדשות, 7 לאלבומים ולהיטים מובילים, או 0 להגדרות.",
+        "אלבומים ולהיטים מובילים: 1 לדואה ליפה, 2 לטיילור סוויפט, 3 לואלהאלה קולינג, 4 לאלן ווקר, 5 ללהיטי ספוטיפיי העולמיים, כוכבית לתפריט הראשי.",
+        "מוזיקה: 1 לחיפוש שיר, 2 להיסטוריה, 3 לשירים שמורים, 4 לפלייליסטים, 5 להגדרות, כוכבית לתפריט הראשי.",
         "שיחה עם בינה מלאכותית: 1 לשיחה חדשה, 2 להמשך שיחה מהיסטוריה, 3 לשיחות שמורות, 4 להגדרות, כוכבית לתפריט הראשי.",
         "פודקאסטים: 1 לעושים היסטוריה, 2 לבזמן שעבדתם, 3 לאחד ביום, 4 לעושים טכנולוגיה, 5 לתשובה, כוכבית לתפריט הראשי.",
-        "אמור את שם השיר או האמן לאחר הצפצוף, ולחץ סולמית.",
-        "דבר לאחר הצפצוף, ולחץ סולמית לסיום.",
+        "אמור את שם השיר או האמן לאחר הצפצוף, ולחץ על סולמית.",
+        "דבר לאחר הצפצוף, ולסיום לחץ על סולמית.",
         "מחפש את השיר כעת...",
         "ההשמעה הסתיימה. לחץ 8 לשמירה, או כוכבית לתפריט.",
         "מושהה. לחץ 5 להמשך, או כוכבית לתפריט.",
         "שגיאה במציאת השיר. אנא נסה שוב.",
         "לא הצלחתי לזהות דיבור. אנא נסה שוב.",
         "1 להמשך, 3 לשמירה, 4 לקודם, 6 להבא, 7 לסיכום, כוכבית לתפריט.",
-        "השיר נשמר במועדפים."
+        "השיר נשמר במועדפים.",
+        "השיר נוסף לפלייליסט.",
+        "תפריט עוצמה. לחץ 4 להגברה, 6 להנמכה, 5 להמשך השמעה.",
+        "תפריט שמירה. לחץ 1 למועדפים, 2 לפלייליסט, כוכבית לביטול."
     ];
 
     for (const p of englishPrompts) {
@@ -187,7 +207,3 @@ export async function warmupStaticPrompts() {
 
     console.log("[TTS] ✅ Core prompts ready in cache (English + Hebrew)!");
 }
-
-
-
-

@@ -68,7 +68,7 @@ router.all("/menu-action", async (req, res) => {
     console.log(`[Music] 🔘 [Call: ${req.body.CallSid}] Music menu key: "${key}"`);
 
     if (key === "1") {
-        // Zero-cost voice search via Twilio Record with # finish key
+        // Voice search via Twilio Record with # finish key and generous timeout so pauses aren't cut off
         const speakPrompt = isEn 
             ? "Say the song name or artist after the beep, then press pound." 
             : "אמור את שם השיר או האמן לאחר הצפצוף, ולחץ סולמית.";
@@ -80,9 +80,9 @@ router.all("/menu-action", async (req, res) => {
         r.record({
             action: `${CONFIG.BASE_URL}/music/process-search`,
             method: "POST",
-            maxLength: 30,
+            maxLength: 45,
             playBeep: true,
-            timeout: 15,
+            timeout: 30, // 30s timeout so user can pause and think!
             finishOnKey: "#"
         });
         return res.type("text/xml").send(r.toString());
@@ -185,7 +185,7 @@ router.all("/process-search", async (req, res) => {
         return res.type("text/xml").send(r.toString());
     }
 
-    console.log(`[Music] 🔍 [Call: ${req.body.CallSid}] Song search query: "${query}" (Source: ${req.body.SpeechResult ? "Twilio ASR" : "Audio Model"})`);
+    console.log(`[Music] 🔍 [Call: ${req.body.CallSid}] Song search query: "${query}"`);
 
     await saveMusicHistory(caller, query);
     searchAndDownloadMusic(req.body.CallSid, query, { isLong });
@@ -214,7 +214,7 @@ router.all("/wait-loop", async (req, res) => {
         return res.type("text/xml").send(r.toString());
     }
 
-    // Fast-path: wait up to 2.5s in 250ms increments to catch immediate completion
+    // Fast-path: wait up to 2.5s in 250ms increments to catch immediate stream URL
     for (let i = 0; i < 10; i++) {
         if (task.status === "done" || task.status === "error") break;
         await new Promise(resolve => setTimeout(resolve, 250));
@@ -314,7 +314,7 @@ router.all("/browse-action", async (req, res) => {
         // Play selected item
         const selected = browse.list[browse.index];
         console.log(`[Music] ▶️ [Call: ${req.body.CallSid}] Selected item to play: "${selected}"`);
-        searchAndDownloadMusic(req.body.CallSid, selected, { engine: user.settings?.search_engine || "ytsearch1:" });
+        searchAndDownloadMusic(req.body.CallSid, selected);
         const playMsg = isEn ? `Playing ${selected}` : `מנגן את ${selected}`;
         await playInterruptible(r, playMsg, `${CONFIG.BASE_URL}/music/wait-loop`, {
             voice: isEn ? user.settings?.english_voice : user.settings?.hebrew_voice

@@ -92,7 +92,7 @@ router.all("/menu-action", async (req, res) => {
             method: "POST",
             maxLength: 300,
             playBeep: true,
-            timeout: 15,
+            timeout: 45,
             finishOnKey: "#"
         });
         return res.type("text/xml").send(r.toString());
@@ -125,7 +125,7 @@ router.all("/menu-action", async (req, res) => {
             method: "POST",
             maxLength: 300,
             playBeep: true,
-            timeout: 15,
+            timeout: 45,
             finishOnKey: "#"
         });
         return res.type("text/xml").send(r.toString());
@@ -297,7 +297,7 @@ router.all("/post-reply-action", async (req, res) => {
             method: "POST",
             maxLength: 300,
             playBeep: true,
-            timeout: 15,
+            timeout: 45,
             finishOnKey: "#"
         });
         return res.type("text/xml").send(r.toString());
@@ -437,7 +437,7 @@ router.all("/saved-action", async (req, res) => {
                 method: "POST",
                 maxLength: 300,
                 playBeep: true,
-                timeout: 15,
+                timeout: 45,
                 finishOnKey: "#"
             });
             return res.type("text/xml").send(r.toString());

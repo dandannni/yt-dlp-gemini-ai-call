@@ -29,8 +29,9 @@ function getTrackHash(query) {
 
 /**
  * Tier 1 & 2: Extract direct streaming URL from YouTube without downloading whole file
+ * Uses iOS and Android player clients to bypass datacenter IP bot verification
  */
-function extractStreamUrl(searchQuery, clientArgs = ["--extractor-args", "youtube:player_client=default,web"]) {
+function extractStreamUrl(searchQuery, clientArgs = ["--extractor-args", "youtube:player_client=ios,android,tv"]) {
     return new Promise((resolve, reject) => {
         const start = Date.now();
         const searchArg = `ytsearch1:${searchQuery}`;
@@ -39,6 +40,7 @@ function extractStreamUrl(searchQuery, clientArgs = ["--extractor-args", "youtub
             "--no-playlist",
             "--no-check-certificates",
             "--force-ipv4",
+            "--socket-timeout", "10",
             ...clientArgs,
             "-f", "bestaudio/ba/b/best",
             "-g",               // Direct stream URL
@@ -70,7 +72,8 @@ function extractStreamUrl(searchQuery, clientArgs = ["--extractor-args", "youtub
                     return;
                 }
             }
-            reject(new Error(`Stream extraction failed (Code ${code}): ${stderr.slice(0, 150)}`));
+            const cleanErr = (stderr || "").split(/\r?\n/).filter(l => l.includes("ERROR:")).join(" ") || `Exit code ${code}`;
+            reject(new Error(cleanErr.slice(0, 120)));
         });
 
         child.on("error", (err) => reject(err));
@@ -78,7 +81,7 @@ function extractStreamUrl(searchQuery, clientArgs = ["--extractor-args", "youtub
 }
 
 /**
- * Tier 3: Direct audio download fallback directly to local disk (Guaranteed to work if stream URL extraction is blocked)
+ * Tier 3: Direct audio download fallback directly to local disk
  */
 function downloadAudioToDisk(searchQuery, trackHash) {
     return new Promise((resolve, reject) => {
@@ -90,6 +93,7 @@ function downloadAudioToDisk(searchQuery, trackHash) {
             "--no-playlist",
             "--no-check-certificates",
             "--force-ipv4",
+            "--extractor-args", "youtube:player_client=android,web",
             "-x",
             "--audio-format", "mp3",
             "--audio-quality", "5",
@@ -98,8 +102,6 @@ function downloadAudioToDisk(searchQuery, trackHash) {
             "-o", outputTemplate,
             `ytsearch1:${searchQuery}`
         ];
-
-        console.log(`[Music] 📥 Downloading full audio track to disk: "${searchQuery}"...`);
 
         const child = spawn("yt-dlp", args);
         let stdout = "";
@@ -119,11 +121,11 @@ function downloadAudioToDisk(searchQuery, trackHash) {
                 const lines = stdout.trim().split(/\r?\n/).filter(Boolean);
                 const title = lines[0] || searchQuery;
                 const localUrl = `${CONFIG.BASE_URL}/audio/track_${trackHash}.mp3`;
-                console.log(`[Music] 💾 Direct track download ready in ${elapsed}s -> "${title}"`);
                 resolve({ title, url: localUrl, elapsed, isLocal: true });
                 return;
             }
-            reject(new Error(`Disk download failed (Code ${code}): ${stderr.slice(0, 150)}`));
+            const cleanErr = (stderr || "").split(/\r?\n/).filter(l => l.includes("ERROR:")).join(" ") || `Exit code ${code}`;
+            reject(new Error(cleanErr.slice(0, 120)));
         });
 
         child.on("error", (err) => reject(err));
@@ -131,7 +133,7 @@ function downloadAudioToDisk(searchQuery, trackHash) {
 }
 
 /**
- * Tier 4: SoundCloud Fallback
+ * Tier 4: SoundCloud Fallback (Fast & immune to YouTube bot checks)
  */
 function extractSoundCloudStream(searchQuery) {
     return new Promise((resolve, reject) => {
@@ -168,7 +170,7 @@ function extractSoundCloudStream(searchQuery) {
                     return;
                 }
             }
-            reject(new Error(`SoundCloud failed (Code ${code}): ${stderr.slice(0, 150)}`));
+            reject(new Error(`SoundCloud exit code ${code}`));
         });
 
         child.on("error", (err) => reject(err));
@@ -188,12 +190,12 @@ export async function searchAndDownloadMusic(callSid, query, options = {}) {
         query: cleanQuery
     });
 
-    console.log(`[Music] 🔍 [Call: ${callSid}] Resolving song: "${cleanQuery}" (Hash: ${trackHash})`);
+    console.log(`[Music] 🔍 [Call: ${callSid}] Resolving song: "${cleanQuery}"`);
 
     // 1. Check local file on disk
     const localMp3Path = path.resolve(CONFIG.DOWNLOAD_DIR, `track_${trackHash}.mp3`);
     if (fs.existsSync(localMp3Path) && fs.statSync(localMp3Path).size > 100000) {
-        console.log(`[Music] ⚡ [Call: ${callSid}] Instant local disk HIT: "track_${trackHash}.mp3"`);
+        console.log(`[Music] ⚡ [Call: ${callSid}] Instant disk cache HIT: "${cleanQuery}"`);
         musicQueue.set(callSid, {
             status: "done",
             url: `${CONFIG.BASE_URL}/audio/track_${trackHash}.mp3`,
@@ -205,7 +207,7 @@ export async function searchAndDownloadMusic(callSid, query, options = {}) {
     // 2. Check in-memory URL stream cache
     const cached = streamUrlCache.get(trackHash);
     if (cached && (Date.now() - cached.timestamp < CACHE_TTL_MS)) {
-        console.log(`[Music] ⚡ [Call: ${callSid}] Instant cache HIT: "${cached.title}"`);
+        console.log(`[Music] ⚡ [Call: ${callSid}] Instant stream cache HIT: "${cached.title}"`);
         musicQueue.set(callSid, {
             status: "done",
             url: cached.url,
@@ -217,49 +219,47 @@ export async function searchAndDownloadMusic(callSid, query, options = {}) {
     // 3. Multi-tier resolution
     let resolved = null;
 
-    // Tier 1: Fast YouTube Direct Stream URL (VisionOS / Web client)
+    // Tier 1: Fast YouTube Direct Stream URL (iOS / Android client)
     try {
-        console.log(`[Music] 🎯 [Call: ${callSid}] Tier 1: Fast direct stream extraction for "${cleanQuery}"...`);
-        resolved = await extractStreamUrl(cleanQuery, ["--extractor-args", "youtube:player_client=default,web"]);
+        resolved = await extractStreamUrl(cleanQuery, ["--extractor-args", "youtube:player_client=ios,android,tv"]);
     } catch (e1) {
-        console.warn(`[Music] ⚠️ Tier 1 failed: ${e1.message}`);
+        console.warn(`[Music] ⚠️ Tier 1 (YouTube iOS/Android) bypass failed: ${e1.message}`);
     }
 
-    // Tier 2: YouTube Search with query variant & TV/Web client
+    // Tier 2: YouTube Search with audio keyword & TV/embedded client
     if (!resolved) {
         try {
-            console.log(`[Music] 🎯 [Call: ${callSid}] Tier 2: Retrying with TV/Web client for "${cleanQuery} audio"...`);
-            resolved = await extractStreamUrl(`${cleanQuery} audio`, ["--extractor-args", "youtube:player-client=tv,web"]);
+            resolved = await extractStreamUrl(`${cleanQuery} audio`, ["--extractor-args", "youtube:player_client=tv_embedded,web_embedded"]);
         } catch (e2) {
-            console.warn(`[Music] ⚠️ Tier 2 failed: ${e2.message}`);
+            console.warn(`[Music] ⚠️ Tier 2 (YouTube TV/Embedded) failed: ${e2.message}`);
         }
     }
 
-    // Tier 3: Direct local audio download to disk (Bulletproof)
+    // Tier 3: Instant SoundCloud Fallback (Fast & immune to bot detection)
     if (!resolved) {
         try {
-            console.log(`[Music] 🎯 [Call: ${callSid}] Tier 3: Direct download to local storage for "${cleanQuery}"...`);
-            resolved = await downloadAudioToDisk(cleanQuery, trackHash);
-        } catch (e3) {
-            console.warn(`[Music] ⚠️ Tier 3 failed: ${e3.message}`);
-        }
-    }
-
-    // Tier 4: SoundCloud Fallback
-    if (!resolved) {
-        try {
-            console.log(`[Music] 🎯 [Call: ${callSid}] Tier 4: Falling back to SoundCloud for "${cleanQuery}"...`);
+            console.log(`[Music] 🔄 [Call: ${callSid}] Falling back to SoundCloud for "${cleanQuery}"...`);
             resolved = await extractSoundCloudStream(cleanQuery);
+        } catch (e3) {
+            console.warn(`[Music] ⚠️ Tier 3 (SoundCloud) failed: ${e3.message}`);
+        }
+    }
+
+    // Tier 4: Direct local audio download to disk
+    if (!resolved) {
+        try {
+            console.log(`[Music] 📥 [Call: ${callSid}] Direct disk download for "${cleanQuery}"...`);
+            resolved = await downloadAudioToDisk(cleanQuery, trackHash);
         } catch (e4) {
-            console.warn(`[Music] ⚠️ Tier 4 failed: ${e4.message}`);
+            console.error(`[Music] ❌ Tier 4 failed: ${e4.message}`);
         }
     }
 
     // Result handling
     if (resolved && resolved.url) {
-        console.log(`[Music] 🚀 [Call: ${callSid}] Song ready in ${resolved.elapsed}s -> "${resolved.title}"`);
+        console.log(`[Music] 🚀 [Call: ${callSid}] Ready to stream in ${resolved.elapsed}s -> "${resolved.title}"`);
 
-        // Cache stream URL if not local
+        // Cache stream URL if remote
         if (!resolved.isLocal) {
             streamUrlCache.set(trackHash, {
                 title: resolved.title,
@@ -274,7 +274,7 @@ export async function searchAndDownloadMusic(callSid, query, options = {}) {
             query: resolved.title
         });
     } else {
-        console.error(`[Music] ❌ [Call: ${callSid}] All extraction tiers failed for: "${cleanQuery}"`);
+        console.error(`[Music] ❌ [Call: ${callSid}] Could not resolve song: "${cleanQuery}"`);
         musicQueue.set(callSid, { status: "error", query: cleanQuery });
     }
 }
