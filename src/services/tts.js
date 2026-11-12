@@ -17,23 +17,72 @@ export const VOICES = {
     }
 };
 
+export function getUserTtsOptions(user) {
+    const isEn = user?.settings?.language !== "he";
+    const english_voice = user?.settings?.english_voice || VOICES.ENGLISH.Jenny;
+    const hebrew_voice = user?.settings?.hebrew_voice || VOICES.HEBREW.Hila;
+    return {
+        voice: isEn ? english_voice : hebrew_voice,
+        english_voice,
+        hebrew_voice,
+        rate: user?.settings?.tts_speed || "+0%"
+    };
+}
+
 /**
  * Generate speech file using Edge-TTS with persistent static prompt caching
  */
 export async function generateTTS(text, options = {}) {
-    const cleanText = (text || "").replace(/["'\n\r*]/g, " ").trim();
+    const cleanText = (text || "")
+        .replace(/["'\n\r*]/g, " ")
+        .replace(/\s+/g, " ")
+        .trim();
     if (!cleanText) return null;
 
     const isHeb = isHebrewText(cleanText);
+    const heVoice = options.hebrew_voice || VOICES.HEBREW.Hila;
+    const enVoice = options.english_voice || VOICES.ENGLISH.Jenny;
+
     let voice = options.voice;
     if (isHeb && voice && voice.startsWith("en-")) {
         // English neural voices cannot pronounce Hebrew characters and drop them silently.
-        voice = options.hebrew_voice || VOICES.HEBREW.Hila;
+        voice = heVoice;
     } else if (!voice) {
-        voice = isHeb ? (options.hebrew_voice || VOICES.HEBREW.Hila) : (options.english_voice || VOICES.ENGLISH.Jenny);
+        voice = isHeb ? heVoice : enVoice;
     }
     const rate = options.rate || "+0%";
     const isDynamic = options.isDynamic || false;
+
+    const runEdgeTts = (outPath) => new Promise((resolve) => {
+        const args = [`--text=${cleanText}`, "--voice", voice, "--rate", rate, "--write-media", outPath];
+        const child = spawn("edge-tts", args);
+        let settled = false;
+        const timer = setTimeout(() => {
+            if (!settled) {
+                settled = true;
+                try { child.kill("SIGKILL"); } catch (_) {}
+                console.warn(`[TTS] ⚠️ edge-tts timed out (10s) for voice ${voice}`);
+                resolve(false);
+            }
+        }, 10000);
+
+        child.on("close", (code) => {
+            clearTimeout(timer);
+            if (!settled) {
+                settled = true;
+                resolve(code === 0 && fs.existsSync(outPath) && fs.statSync(outPath).size > 200);
+            }
+        });
+
+        child.on("error", (err) => {
+            clearTimeout(timer);
+            if (!settled) {
+                settled = true;
+                console.error("[TTS] ❌ edge-tts spawn error:", err.message);
+                resolve(false);
+            }
+        });
+    });
 
     // 1. Static Prompt Cache: Re-use pre-generated audio for identical text (0 ms response!)
     if (!isDynamic) {
@@ -45,59 +94,115 @@ export async function generateTTS(text, options = {}) {
             return cachedFilename;
         }
 
-        return new Promise((resolve) => {
-            console.log(`[TTS] 🎙️ Pre-rendering prompt (${voice}): "${cleanText.slice(0, 50)}..."`);
-            const args = ["--text", cleanText, "--voice", voice, "--rate", rate, "--write-media", cachedPath];
-            const child = spawn("edge-tts", args);
-
-            child.on("close", (code) => {
-                if (code === 0 && fs.existsSync(cachedPath)) {
-                    console.log(`[TTS] ✅ Prompt cached permanently: ${cachedFilename}`);
-                    resolve(cachedFilename);
-                } else {
-                    console.warn(`[TTS] ⚠️ Failed caching prompt with code ${code}`);
-                    resolve(null);
-                }
-            });
-
-            child.on("error", (err) => {
-                console.error("[TTS] ❌ edge-tts spawn error:", err.message);
-                resolve(null);
-            });
-        });
+        console.log(`[TTS] 🎙️ Pre-rendering prompt (${voice}): "${cleanText.slice(0, 50)}..."`);
+        const ok = await runEdgeTts(cachedPath);
+        if (ok) {
+            console.log(`[TTS] ✅ Prompt cached permanently: ${cachedFilename}`);
+            return cachedFilename;
+        }
+        console.warn(`[TTS] ⚠️ Failed caching prompt for voice ${voice}`);
+        return null;
     }
 
     // 2. Dynamic Conversational Audio (unique Gemini answers)
-    return new Promise((resolve) => {
-        const id = uuidv4();
-        const filename = `tts_${id}.mp3`;
-        const outputPath = path.resolve(CONFIG.DOWNLOAD_DIR, filename);
+    const id = uuidv4();
+    const filename = `tts_${id}.mp3`;
+    const outputPath = path.resolve(CONFIG.DOWNLOAD_DIR, filename);
 
-        console.log(`[TTS] 🎙️ Generating speech (${voice}): "${cleanText.slice(0, 50)}..."`);
+    console.log(`[TTS] 🎙️ Generating speech (${voice}): "${cleanText.slice(0, 50)}..."`);
+    const ok = await runEdgeTts(outputPath);
+    if (ok) {
+        // Auto-cleanup dynamic files after 6 minutes
+        setTimeout(() => {
+            try {
+                if (fs.existsSync(outputPath)) fs.unlinkSync(outputPath);
+            } catch (e) {}
+        }, 360000);
+        return filename;
+    }
+    console.warn(`[TTS] ⚠️ edge-tts failed for dynamic speech (${voice})`);
+    return null;
+}
 
-        const args = ["--text", cleanText, "--voice", voice, "--rate", rate, "--write-media", outputPath];
-        const child = spawn("edge-tts", args);
+/**
+ * Helper: Coalesces adjacent mixed-language segments sharing the same voice
+ * so English & Hebrew parts are each spoken in the caller's configured voice.
+ */
+async function renderSegmentedAudio(segments, userOptions = {}) {
+    const heVoice = userOptions.hebrew_voice || VOICES.HEBREW.Hila;
+    const enVoice = userOptions.english_voice || VOICES.ENGLISH.Jenny;
 
-        child.on("close", (code) => {
-            if (code === 0 && fs.existsSync(outputPath)) {
-                // Auto-cleanup dynamic files after 6 minutes
-                setTimeout(() => {
-                    try {
-                        if (fs.existsSync(outputPath)) fs.unlinkSync(outputPath);
-                    } catch (e) {}
-                }, 360000);
-                resolve(filename);
-            } else {
-                console.warn(`[TTS] ⚠️ edge-tts exited with code ${code} for voice ${voice}`);
-                resolve(null);
-            }
-        });
+    const prepared = [];
+    for (const seg of segments) {
+        const rawText = (typeof seg === "string" ? seg : seg?.text || "").trim();
+        if (!rawText) continue;
+        const explicitVoice = typeof seg === "object" ? seg.voice : null;
+        const segVoice = explicitVoice || (isHebrewText(rawText) ? heVoice : enVoice);
 
-        child.on("error", (err) => {
-            console.error("[TTS] ❌ edge-tts spawn error:", err.message);
-            resolve(null);
-        });
+        const prev = prepared[prepared.length - 1];
+        if (prev && prev.voice === segVoice) {
+            prev.text = `${prev.text}. ${rawText}`;
+        } else {
+            prepared.push({ text: rawText, voice: segVoice });
+        }
+    }
+
+    const files = await Promise.all(
+        prepared.map(seg => generateTTS(seg.text, {
+            ...userOptions,
+            voice: seg.voice,
+            isDynamic: userOptions.isDynamic ?? false
+        }))
+    );
+
+    return prepared.map((seg, idx) => ({
+        text: seg.text,
+        voice: seg.voice,
+        file: files[idx]
+    }));
+}
+
+function appendAudioItems(targetNode, renderedItems) {
+    for (const item of renderedItems) {
+        if (item.file) {
+            targetNode.play(`${CONFIG.BASE_URL}/audio/${item.file}`);
+        } else {
+            const isHeb = isHebrewText(item.text);
+            targetNode.say({ voice: isHeb ? "Polly.Carmit" : "Polly.Joanna", language: isHeb ? "he-IL" : "en-US" }, item.text);
+        }
+    }
+}
+
+/**
+ * Twilio Helper: Plays mixed-language audio segments cleanly with DTMF gathering
+ */
+export async function gatherSegmentsOrSay(r, segments, actionUrl, numDigits = 1, timeout = 8, userOptions = {}) {
+    const rendered = await renderSegmentedAudio(segments, userOptions);
+    const g = r.gather({
+        input: "dtmf",
+        numDigits,
+        action: actionUrl,
+        method: "POST",
+        timeout
     });
+    appendAudioItems(g, rendered);
+    return g;
+}
+
+/**
+ * Twilio Helper: Interruptible mixed-language audio segments
+ */
+export async function playSegmentsInterruptible(r, segments, actionUrl, userOptions = {}) {
+    const rendered = await renderSegmentedAudio(segments, userOptions);
+    const g = r.gather({
+        input: "dtmf",
+        numDigits: 1,
+        action: actionUrl,
+        method: "POST",
+        timeout: 0
+    });
+    appendAudioItems(g, rendered);
+    return g;
 }
 
 /**
@@ -167,7 +272,7 @@ export async function warmupStaticPrompts() {
         "Featured Albums. Press 1 for Dua Lipa, 2 for Taylor Swift, 3 for Valhalla Calling, 4 for Alan Walker, 5 for Spotify Top Hits, 6 for Imagine Dragons, 7 for Ariana Grande, 8 for EDM and Pop Anthems, Star for main menu.",
         "Music Menu. Press 1 to search for a song, 2 for history, 3 for saved songs, 4 for playlists, 5 for search settings, Star for main menu.",
         "AI Assistant. Press 1 for a new chat, 2 to continue recent chat, 3 for saved chats, 4 for settings, Star for main menu.",
-        "Podcasts. Press 1 for Osim Historia, 2 for Bizman Sheavadtem, 3 for Ehad Bayom, 4 for Osim Technologia, 5 for Hateshuva, Star for main menu.",
+        "Podcasts. Press 1 for Osim Historia, 2 for Bizman Sheavadtem, 3 for Ehad Bayom, 4 for Osim Technologia, 5 for Hateshuva, 6 for Waveform MKBHD, Star for main menu.",
         "Say the song name or artist after the beep, then press pound.",
         "Speak after the tone, then press pound when finished.",
         "Searching for your song now...",
@@ -187,7 +292,7 @@ export async function warmupStaticPrompts() {
         "אלבומים ולהיטים מובילים: 1 לדואה ליפה, 2 לטיילור סוויפט, 3 לואלהאלה קולינג, 4 לאלן ווקר, 5 ללהיטי ספוטיפיי, 6 לאימג'ין דראגונס, 7 לאריאנה גרנדה, 8 ללהיטי דאנס ופופ, כוכבית לתפריט הראשי.",
         "מוזיקה: 1 לחיפוש שיר, 2 להיסטוריה, 3 לשירים שמורים, 4 לפלייליסטים, 5 להגדרות, כוכבית לתפריט הראשי.",
         "שיחה עם בינה מלאכותית: 1 לשיחה חדשה, 2 להמשך שיחה מהיסטוריה, 3 לשיחות שמורות, 4 להגדרות, כוכבית לתפריט הראשי.",
-        "פודקאסטים: 1 לעושים היסטוריה, 2 לבזמן שעבדתם, 3 לאחד ביום, 4 לעושים טכנולוגיה, 5 לתשובה, כוכבית לתפריט הראשי.",
+        "פודקאסטים: 1 לעושים היסטוריה, 2 לבזמן שעבדתם, 3 לאחד ביום, 4 לעושים טכנולוגיה, 5 לתשובה, 6 לפודקאסט וייבפורם של מרקז בראונלי, כוכבית לתפריט הראשי.",
         "אמור את שם השיר או האמן לאחר הצפצוף, ולחץ על סולמית.",
         "דבר לאחר הצפצוף, ולסיום לחץ על סולמית.",
         "מחפש את השיר כעת...",

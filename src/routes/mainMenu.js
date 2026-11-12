@@ -1,7 +1,7 @@
 import express from "express";
 import twilio from "twilio";
 import { CONFIG } from "../config.js";
-import { gatherPlayOrSay } from "../services/tts.js";
+import { gatherPlayOrSay, getUserTtsOptions } from "../services/tts.js";
 import { getUser } from "../db.js";
 
 const router = express.Router();
@@ -36,7 +36,7 @@ router.all("/twiml", async (req, res) => {
         `${CONFIG.BASE_URL}/main-menu-router`,
         1,
         8,
-        { voice: isEn ? user.settings?.english_voice : user.settings?.hebrew_voice }
+        getUserTtsOptions(user)
     );
 
     // If caller didn't press a button, prompt once more or loop

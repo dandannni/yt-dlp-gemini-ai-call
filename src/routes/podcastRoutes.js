@@ -1,10 +1,18 @@
 import express from "express";
-import fs from "fs";
-import path from "path";
 import twilio from "twilio";
 import { CONFIG } from "../config.js";
-import { PODCAST_CATALOG, getPodcastEpisodes } from "../services/podcasts.js";
-import { gatherPlayOrSay, playInterruptible } from "../services/tts.js";
+import {
+    PODCAST_CATALOG,
+    getPodcastEpisodes,
+    resolveDirectAudioUrl,
+    getCachedPodcastAudioFilename
+} from "../services/podcasts.js";
+import {
+    gatherPlayOrSay,
+    gatherSegmentsOrSay,
+    playInterruptible,
+    getUserTtsOptions
+} from "../services/tts.js";
 import { getPlayerSession } from "../services/player.js";
 import { getUser } from "../db.js";
 
@@ -25,24 +33,29 @@ function getPodcastSession(callSid) {
  */
 router.all("/menu", async (req, res) => {
     const r = new VoiceResponse();
-    const caller = req.body.From;
-    const user = await getUser(caller);
-    const isEn = user.settings?.language !== "he";
+    try {
+        const caller = req.body.From;
+        const user = await getUser(caller);
+        const isEn = user.settings?.language !== "he";
+        const ttsOpts = getUserTtsOptions(user);
 
-    console.log(`[Podcast] 🎙️ [Call: ${req.body.CallSid}] Opening Podcasts Menu (Lang: ${isEn ? "English" : "Hebrew"})`);
+        console.log(`[Podcast] 🎙️ [Call: ${req.body.CallSid}] Opening Podcasts Menu (Lang: ${isEn ? "English" : "Hebrew"})`);
 
-    const prompt = isEn
-        ? "Podcasts. Press 1 for Osim Historia, 2 for Bizman Sheavadtem, 3 for Ehad Bayom, 4 for Osim Technologia, 5 for Hateshuva, 6 for Waveform MKBHD, Star for main menu."
-        : "פודקאסטים: 1 לעושים היסטוריה, 2 לבזמן שעבדתם, 3 לאחד ביום, 4 לעושים טכנולוגיה, 5 לתשובה, 6 לפודקאסט וייבפורם של מרקז בראונלי, כוכבית לתפריט הראשי.";
+        const prompt = isEn
+            ? "Podcasts. Press 1 for Osim Historia, 2 for Bizman Sheavadtem, 3 for Ehad Bayom, 4 for Osim Technologia, 5 for Hateshuva, 6 for Waveform MKBHD, Star for main menu."
+            : "פודקאסטים: 1 לעושים היסטוריה, 2 לבזמן שעבדתם, 3 לאחד ביום, 4 לעושים טכנולוגיה, 5 לתשובה, 6 לפודקאסט וייבפורם של מרקז בראונלי, כוכבית לתפריט הראשי.";
 
-    await gatherPlayOrSay(
-        r,
-        prompt,
-        `${CONFIG.BASE_URL}/podcasts/select`,
-        1,
-        8,
-        { voice: isEn ? user.settings?.english_voice : user.settings?.hebrew_voice }
-    );
+        await gatherPlayOrSay(
+            r,
+            prompt,
+            `${CONFIG.BASE_URL}/podcasts/select`,
+            1,
+            8,
+            ttsOpts
+        );
+    } catch (err) {
+        console.error(`[Podcast] ❌ /menu error:`, err.message);
+    }
 
     r.redirect(`${CONFIG.BASE_URL}/twiml`);
     res.type("text/xml").send(r.toString());
@@ -53,46 +66,51 @@ router.all("/menu", async (req, res) => {
  */
 router.all("/select", async (req, res) => {
     const r = new VoiceResponse();
-    const session = getPodcastSession(req.body.CallSid);
-    const caller = req.body.From;
-    const user = await getUser(caller);
-    const isEn = user.settings?.language !== "he";
-    const key = req.body.Digits;
+    try {
+        const session = getPodcastSession(req.body.CallSid);
+        const caller = req.body.From;
+        const user = await getUser(caller);
+        const isEn = user.settings?.language !== "he";
+        const ttsOpts = getUserTtsOptions(user);
+        const key = req.body.Digits;
 
-    console.log(`[Podcast] 🔘 [Call: ${req.body.CallSid}] Podcast selected: "${key}"`);
+        console.log(`[Podcast] 🔘 [Call: ${req.body.CallSid}] Podcast selected: "${key}"`);
 
-    if (key === "*") {
-        r.redirect(`${CONFIG.BASE_URL}/twiml`);
+        if (key === "*") {
+            r.redirect(`${CONFIG.BASE_URL}/twiml`);
+            return res.type("text/xml").send(r.toString());
+        }
+
+        const podId = parseInt(key);
+        const selected = PODCAST_CATALOG.find(p => p.id === podId);
+
+        if (!selected) {
+            r.redirect(`${CONFIG.BASE_URL}/podcasts/menu`);
+            return res.type("text/xml").send(r.toString());
+        }
+
+        console.log(`[Podcast] ⏳ [Call: ${req.body.CallSid}] Fetching episodes for "${selected.titleEn}"...`);
+        session.podcastId = podId;
+        const episodes = await getPodcastEpisodes(podId);
+
+        if (!episodes || episodes.length === 0) {
+            console.warn(`[Podcast] ⚠️ [Call: ${req.body.CallSid}] No episodes found for "${selected.titleEn}"`);
+            const noEpMsg = isEn ? "No episodes found at this time." : "לא נמצאו פרקים כרגע.";
+            await playInterruptible(r, noEpMsg, `${CONFIG.BASE_URL}/podcasts/menu`, ttsOpts);
+            r.redirect(`${CONFIG.BASE_URL}/podcasts/menu`);
+            return res.type("text/xml").send(r.toString());
+        }
+
+        console.log(`[Podcast] 📚 [Call: ${req.body.CallSid}] Loaded ${episodes.length} episodes for "${selected.titleEn}"`);
+        session.episodes = episodes;
+        session.epIndex = 0;
+        r.redirect(`${CONFIG.BASE_URL}/podcasts/browse`);
         return res.type("text/xml").send(r.toString());
-    }
-
-    const podId = parseInt(key);
-    const selected = PODCAST_CATALOG.find(p => p.id === podId);
-
-    if (!selected) {
+    } catch (err) {
+        console.error(`[Podcast] ❌ /select error:`, err.message);
         r.redirect(`${CONFIG.BASE_URL}/podcasts/menu`);
         return res.type("text/xml").send(r.toString());
     }
-
-    console.log(`[Podcast] ⏳ [Call: ${req.body.CallSid}] Fetching episodes for "${selected.title}"...`);
-    session.podcastId = podId;
-    const episodes = await getPodcastEpisodes(podId);
-
-    if (!episodes || episodes.length === 0) {
-        console.warn(`[Podcast] ⚠️ [Call: ${req.body.CallSid}] No episodes found for "${selected.title}"`);
-        const noEpMsg = isEn ? "No episodes found at this time." : "לא נמצאו פרקים כרגע.";
-        await playInterruptible(r, noEpMsg, `${CONFIG.BASE_URL}/podcasts/menu`, {
-            voice: isEn ? user.settings?.english_voice : user.settings?.hebrew_voice
-        });
-        r.redirect(`${CONFIG.BASE_URL}/podcasts/menu`);
-        return res.type("text/xml").send(r.toString());
-    }
-
-    console.log(`[Podcast] 📚 [Call: ${req.body.CallSid}] Loaded ${episodes.length} episodes for "${selected.title}"`);
-    session.episodes = episodes;
-    session.epIndex = 0;
-    r.redirect(`${CONFIG.BASE_URL}/podcasts/browse`);
-    res.type("text/xml").send(r.toString());
 });
 
 /**
@@ -100,29 +118,51 @@ router.all("/select", async (req, res) => {
  */
 router.all("/browse", async (req, res) => {
     const r = new VoiceResponse();
-    const session = getPodcastSession(req.body.CallSid);
-    const caller = req.body.From;
-    const user = await getUser(caller);
-    const isEn = user.settings?.language !== "he";
+    try {
+        const session = getPodcastSession(req.body.CallSid);
+        const caller = req.body.From;
+        const user = await getUser(caller);
+        const isEn = user.settings?.language !== "he";
+        const ttsOpts = getUserTtsOptions(user);
 
-    if (!session.episodes || session.episodes.length === 0) {
-        r.redirect(`${CONFIG.BASE_URL}/podcasts/menu`);
-        return res.type("text/xml").send(r.toString());
+        if (!session.episodes || session.episodes.length === 0) {
+            r.redirect(`${CONFIG.BASE_URL}/podcasts/menu`);
+            return res.type("text/xml").send(r.toString());
+        }
+
+        const currentEp = session.episodes[session.epIndex];
+
+        // Non-blocking background pre-resolution while caller listens to the episode title
+        if (currentEp.audioUrl && !currentEp.resolvedUrl) {
+            resolveDirectAudioUrl(currentEp.audioUrl)
+                .then((resolved) => { currentEp.resolvedUrl = resolved; })
+                .catch(() => {});
+        }
+
+        const epNum = session.epIndex + 1;
+        const segments = isEn
+            ? [
+                { text: `Episode ${epNum}.`, voice: ttsOpts.english_voice },
+                { text: currentEp.title },
+                { text: "Press 5 to play, 6 for next episode, 4 for previous episode, 8 for details, Star for menu.", voice: ttsOpts.english_voice }
+            ]
+            : [
+                { text: `פרק ${epNum}.`, voice: ttsOpts.hebrew_voice },
+                { text: currentEp.title },
+                { text: "לחץ 5 להאזנה, 6 לפרק הבא, 4 לקודם, 8 לפרטים, כוכבית לתפריט.", voice: ttsOpts.hebrew_voice }
+            ];
+
+        await gatherSegmentsOrSay(
+            r,
+            segments,
+            `${CONFIG.BASE_URL}/podcasts/action`,
+            1,
+            10,
+            ttsOpts
+        );
+    } catch (err) {
+        console.error(`[Podcast] ❌ /browse error:`, err.message);
     }
-
-    const currentEp = session.episodes[session.epIndex];
-    const prompt = isEn
-        ? `Episode: ${currentEp.title}. Press 5 to play, 6 for next episode, 4 for previous episode, Star for menu.`
-        : `פרק: ${currentEp.title}. לחץ 5 להאזנה, 6 לפרק הבא, 4 לקודם, כוכבית לתפריט.`;
-
-    await gatherPlayOrSay(
-        r,
-        prompt,
-        `${CONFIG.BASE_URL}/podcasts/action`,
-        1,
-        10,
-        { voice: isEn ? user.settings?.english_voice : user.settings?.hebrew_voice }
-    );
 
     r.redirect(`${CONFIG.BASE_URL}/podcasts/menu`);
     res.type("text/xml").send(r.toString());
@@ -133,51 +173,78 @@ router.all("/browse", async (req, res) => {
  */
 router.all("/action", async (req, res) => {
     const r = new VoiceResponse();
-    const session = getPodcastSession(req.body.CallSid);
-    const key = req.body.Digits;
+    try {
+        const session = getPodcastSession(req.body.CallSid);
+        const caller = req.body.From;
+        const user = await getUser(caller);
+        const isEn = user.settings?.language !== "he";
+        const ttsOpts = getUserTtsOptions(user);
+        const key = req.body.Digits;
 
-    console.log(`[Podcast] 🔘 [Call: ${req.body.CallSid}] Episode action key: "${key}"`);
+        console.log(`[Podcast] 🔘 [Call: ${req.body.CallSid}] Episode action key: "${key}"`);
 
-    if (key === "*") {
-        r.redirect(`${CONFIG.BASE_URL}/podcasts/menu`);
-        return res.type("text/xml").send(r.toString());
-    }
-
-    if (key === "5") {
-        // Start streaming podcast
-        const currentEp = session.episodes[session.epIndex];
-        const playerState = getPlayerSession(req.body.CallSid);
-
-        let audioTarget = currentEp.audioUrl;
-        const cachedPath = path.resolve(CONFIG.DOWNLOAD_DIR, `podcast_${session.podcastId}.mp3`);
-        if (session.epIndex === 0 && fs.existsSync(cachedPath) && fs.statSync(cachedPath).size > 100000) {
-            audioTarget = `${CONFIG.BASE_URL}/audio/podcast_${session.podcastId}.mp3`;
+        if (key === "*") {
+            r.redirect(`${CONFIG.BASE_URL}/podcasts/menu`);
+            return res.type("text/xml").send(r.toString());
         }
 
-        console.log(`[Podcast] ▶️ [Call: ${req.body.CallSid}] Streaming episode: "${currentEp.title}" -> ${audioTarget}`);
+        if (!session.episodes || session.episodes.length === 0) {
+            r.redirect(`${CONFIG.BASE_URL}/podcasts/menu`);
+            return res.type("text/xml").send(r.toString());
+        }
 
-        playerState.type = "podcast";
-        playerState.title = currentEp.title;
-        playerState.fileUrl = audioTarget;
-        playerState.offset = 0;
-        playerState.isPaused = false;
-        playerState.volume = 1.0;
-        playerState.returnUrl = `${CONFIG.BASE_URL}/podcasts/browse`;
+        const currentEp = session.episodes[session.epIndex];
 
-        r.redirect(`${CONFIG.BASE_URL}/player-play`);
-        return res.type("text/xml").send(r.toString());
-    }
+        if (key === "5") {
+            const playerState = getPlayerSession(req.body.CallSid);
 
-    if (key === "6") {
-        if (session.epIndex < session.episodes.length - 1) session.epIndex++;
-        r.redirect(`${CONFIG.BASE_URL}/podcasts/browse`);
-        return res.type("text/xml").send(r.toString());
-    }
+            let audioTarget = currentEp.resolvedUrl || currentEp.audioUrl;
+            if (session.epIndex === 0) {
+                const cachedFile = getCachedPodcastAudioFilename(session.podcastId, currentEp);
+                if (cachedFile) {
+                    audioTarget = `${CONFIG.BASE_URL}/audio/${cachedFile}`;
+                }
+            }
 
-    if (key === "4") {
-        if (session.epIndex > 0) session.epIndex--;
-        r.redirect(`${CONFIG.BASE_URL}/podcasts/browse`);
-        return res.type("text/xml").send(r.toString());
+            console.log(`[Podcast] ▶️ [Call: ${req.body.CallSid}] Playing episode: "${currentEp.title}" -> ${audioTarget}`);
+
+            playerState.type = "podcast";
+            playerState.title = currentEp.title;
+            playerState.query = currentEp.title;
+            playerState.fileUrl = audioTarget;
+            playerState.offset = 0;
+            playerState.isPaused = false;
+            playerState.volume = 1.0;
+            playerState.playlist = null;
+            playerState.returnUrl = `${CONFIG.BASE_URL}/podcasts/browse`;
+
+            r.redirect(`${CONFIG.BASE_URL}/player-play`);
+            return res.type("text/xml").send(r.toString());
+        }
+
+        if (key === "8") {
+            const details = currentEp.description || currentEp.title;
+            const noDetails = isEn ? "No additional details available." : "אין פרטים נוספים לפרק זה.";
+            const spokenDetails = details || noDetails;
+            console.log(`[Podcast] 📖 [Call: ${req.body.CallSid}] Reading episode details for "${currentEp.title}"`);
+            await playInterruptible(r, spokenDetails, `${CONFIG.BASE_URL}/podcasts/browse`, ttsOpts);
+            r.redirect(`${CONFIG.BASE_URL}/podcasts/browse`);
+            return res.type("text/xml").send(r.toString());
+        }
+
+        if (key === "6") {
+            session.epIndex = (session.epIndex + 1) % session.episodes.length;
+            r.redirect(`${CONFIG.BASE_URL}/podcasts/browse`);
+            return res.type("text/xml").send(r.toString());
+        }
+
+        if (key === "4") {
+            session.epIndex = (session.epIndex - 1 + session.episodes.length) % session.episodes.length;
+            r.redirect(`${CONFIG.BASE_URL}/podcasts/browse`);
+            return res.type("text/xml").send(r.toString());
+        }
+    } catch (err) {
+        console.error(`[Podcast] ❌ /action error:`, err.message);
     }
 
     r.redirect(`${CONFIG.BASE_URL}/podcasts/browse`);

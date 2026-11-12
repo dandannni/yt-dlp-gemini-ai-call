@@ -1,8 +1,15 @@
 import express from "express";
 import twilio from "twilio";
-import { CONFIG } from "../config.js";
-import { gatherPlayOrSay, playInterruptible, generateTTS, VOICES } from "../services/tts.js";
+import { CONFIG, isHebrewText } from "../config.js";
 import {
+    gatherPlayOrSay,
+    playInterruptible,
+    generateTTS,
+    getUserTtsOptions,
+    VOICES
+} from "../services/tts.js";
+import {
+    transcribeAudio,
     analyzeAudioIntent,
     chatWithGemini,
     summarizeChatSoFar
@@ -218,41 +225,121 @@ router.all("/record-prompt", (req, res) => {
     res.type("text/xml").send(r.toString());
 });
 
+const chatQueue = new Map();
+
+async function runChatTurnAsync(callSid, caller, recordingUrl, initialQueryText, user) {
+    const isEn = user.settings?.language !== "he";
+    const ttsOpts = getUserTtsOptions(user);
+    const session = getChatSession(callSid);
+
+    chatQueue.set(callSid, { status: "pending", startTime: Date.now() });
+
+    try {
+        let queryText = initialQueryText || null;
+
+        if (!queryText && recordingUrl) {
+            console.log(`[Chat] 🎙️ [Call: ${callSid}] Speech recording received: ${recordingUrl}`);
+            const audioPayload = await downloadTwilioAudio(recordingUrl);
+            if (audioPayload) {
+                queryText = await transcribeAudio(audioPayload.data, audioPayload.mimeType, user.settings?.model);
+                if (!queryText) {
+                    const intentData = await analyzeAudioIntent(audioPayload.data, user.settings?.model, audioPayload.mimeType);
+                    if (intentData?.query) queryText = intentData.query;
+                }
+            }
+        }
+
+        if (!queryText) {
+            console.warn(`[Chat] ⚠️ [Call: ${callSid}] Could not transcribe user speech.`);
+            chatQueue.set(callSid, { status: "no_speech", startTime: Date.now() });
+            return;
+        }
+
+        console.log(`[Chat] 🧠 [Call: ${callSid}] Query recognized: "${queryText}"`);
+        const replyText = await chatWithGemini(caller, queryText);
+        console.log(`[Chat] 💬 [Call: ${callSid}] Gemini replied: "${replyText.slice(0, 100)}..."`);
+
+        const replyOpts = isHebrewText(replyText)
+            ? { ...ttsOpts, voice: ttsOpts.hebrew_voice, isDynamic: true }
+            : { ...ttsOpts, voice: ttsOpts.english_voice, isDynamic: true };
+        const ttsFile = await generateTTS(replyText, replyOpts);
+
+        session.pendingReplyText = replyText;
+        session.pendingTtsFile = ttsFile;
+
+        const freshUser = await getUser(caller);
+        session.activeTurns = freshUser.chat_history || [];
+        session.currentTurnIndex = Math.max(0, session.activeTurns.length - 1);
+
+        chatQueue.set(callSid, { status: "done", startTime: Date.now() });
+    } catch (err) {
+        console.error(`[Chat] ❌ Async chat error:`, err.message);
+        chatQueue.set(callSid, { status: "error", startTime: Date.now() });
+    }
+}
+
 /**
- * Process User Speech -> Gemini
+ * Process User Speech -> Background Queue (never breaches Twilio 15s timeout!)
  */
 router.all("/process-speech", async (req, res) => {
     const r = new VoiceResponse();
+    try {
+        const caller = req.body.From;
+        const callSid = req.body.CallSid;
+        const user = await getUser(caller);
+        const recordingUrl = req.body.RecordingUrl;
+        const initialQuery = req.body.SpeechResult || req.body.TranscriptionText || null;
+
+        if (req.body.Digits === "*") {
+            r.redirect(`${CONFIG.BASE_URL}/chat/menu`);
+            return res.type("text/xml").send(r.toString());
+        }
+
+        runChatTurnAsync(callSid, caller, recordingUrl, initialQuery, user);
+        r.redirect(`${CONFIG.BASE_URL}/chat/wait-loop`);
+        return res.type("text/xml").send(r.toString());
+    } catch (err) {
+        console.error(`[Chat] ❌ /process-speech error:`, err.message);
+        r.redirect(`${CONFIG.BASE_URL}/chat/menu`);
+        return res.type("text/xml").send(r.toString());
+    }
+});
+
+/**
+ * Polling Loop while Gemini thinks & renders TTS: /chat/wait-loop
+ */
+router.all("/wait-loop", async (req, res) => {
+    const r = new VoiceResponse();
+    const callSid = req.body.CallSid;
     const caller = req.body.From;
     const user = await getUser(caller);
     const isEn = user.settings?.language !== "he";
-    const session = getChatSession(req.body.CallSid);
-    const recordingUrl = req.body.RecordingUrl;
-    let queryText = req.body.SpeechResult || req.body.TranscriptionText || null;
-    let intentData = null;
+    const ttsOpts = getUserTtsOptions(user);
+    const task = chatQueue.get(callSid);
 
-    if (req.body.Digits === "*") {
+    if (!task) {
         r.redirect(`${CONFIG.BASE_URL}/chat/menu`);
         return res.type("text/xml").send(r.toString());
     }
 
-    if (!queryText && recordingUrl) {
-        console.log(`[Chat] 🎙️ [Call: ${req.body.CallSid}] Speech recording received: ${recordingUrl}`);
-        const audioPayload = await downloadTwilioAudio(recordingUrl);
-        intentData = audioPayload ? await analyzeAudioIntent(audioPayload.data, user.settings?.model, audioPayload.mimeType) : null;
-        if (intentData && intentData.query) {
-            queryText = intentData.query;
-        }
+    // Fast-path: wait up to 5s inside this request to avoid unnecessary roundtrips
+    for (let i = 0; i < 20; i++) {
+        if (task.status !== "pending") break;
+        await new Promise(resolve => setTimeout(resolve, 250));
     }
 
-    if (!queryText) {
-        console.warn(`[Chat] ⚠️ [Call: ${req.body.CallSid}] Could not transcribe user speech. Re-prompting in session...`);
+    if (task.status === "done") {
+        chatQueue.delete(callSid);
+        r.redirect(`${CONFIG.BASE_URL}/chat/play-reply`);
+        return res.type("text/xml").send(r.toString());
+    }
+
+    if (task.status === "no_speech") {
+        chatQueue.delete(callSid);
         const retryPrompt = isEn
             ? "Could not understand speech. Speak after the tone, and press pound when finished."
             : "לא הצלחתי לזהות דיבור. אנא דבר לאחר הצפצוף, ולסיום לחץ סולמית.";
-        await playInterruptible(r, retryPrompt, `${CONFIG.BASE_URL}/chat/record-prompt`, {
-            voice: isEn ? user.settings?.english_voice : user.settings?.hebrew_voice
-        });
+        await playInterruptible(r, retryPrompt, `${CONFIG.BASE_URL}/chat/record-prompt`, ttsOpts);
         r.record({
             action: `${CONFIG.BASE_URL}/chat/process-speech`,
             method: "POST",
@@ -264,24 +351,18 @@ router.all("/process-speech", async (req, res) => {
         return res.type("text/xml").send(r.toString());
     }
 
-    console.log(`[Chat] 🧠 [Call: ${req.body.CallSid}] Query recognized: "${queryText}" (Source: ${req.body.SpeechResult ? "Twilio ASR" : "Audio Model"})`);
+    if (task.status === "error" || (Date.now() - task.startTime > 35000)) {
+        chatQueue.delete(callSid);
+        const errMsg = isEn
+            ? "I encountered a temporary issue. Please try asking again."
+            : "נתקלתי בבעיה זמנית. אנא נסה שוב.";
+        await playInterruptible(r, errMsg, `${CONFIG.BASE_URL}/chat/menu`, ttsOpts);
+        r.redirect(`${CONFIG.BASE_URL}/chat/menu`);
+        return res.type("text/xml").send(r.toString());
+    }
 
-    const replyText = await chatWithGemini(caller, queryText);
-    console.log(`[Chat] 💬 [Call: ${req.body.CallSid}] Gemini replied: "${replyText.slice(0, 100)}..."`);
-
-    const ttsFile = await generateTTS(replyText, {
-        voice: isEn ? user.settings?.english_voice : user.settings?.hebrew_voice,
-        rate: user.settings?.tts_speed || "+0%"
-    });
-
-    session.pendingReplyText = replyText;
-    session.pendingTtsFile = ttsFile;
-
-    const freshUser = await getUser(caller);
-    session.activeTurns = freshUser.chat_history || [];
-    session.currentTurnIndex = Math.max(0, session.activeTurns.length - 1);
-
-    r.redirect(`${CONFIG.BASE_URL}/chat/play-reply`);
+    r.pause({ length: 1 });
+    r.redirect(`${CONFIG.BASE_URL}/chat/wait-loop`);
     res.type("text/xml").send(r.toString());
 });
 
@@ -305,7 +386,7 @@ router.all("/play-reply", async (req, res) => {
     if (session.pendingTtsFile) {
         g.play(`${CONFIG.BASE_URL}/audio/${session.pendingTtsFile}`);
     } else {
-        const isHeb = !isEn;
+        const isHeb = isHebrewText(session.pendingReplyText) || !isEn;
         g.say({ voice: isHeb ? "Polly.Carmit" : "Polly.Joanna", language: isHeb ? "he-IL" : "en-US" }, session.pendingReplyText);
     }
 
@@ -636,11 +717,11 @@ router.all("/settings-action", async (req, res) => {
         console.log(`[Settings] 🌐 System language toggled to: ${newLang === "en" ? "English" : "Hebrew"}`);
         if (newLang === "en") {
             await playInterruptible(r, "Language set to English.", `${CONFIG.BASE_URL}/chat/settings`, {
-                voice: VOICES.ENGLISH.Christopher
+                voice: user.settings?.english_voice || VOICES.ENGLISH.Jenny
             });
         } else {
             await playInterruptible(r, "השפה הוגדרה בהצלחה לעברית.", `${CONFIG.BASE_URL}/chat/settings`, {
-                voice: VOICES.HEBREW.Hila
+                voice: user.settings?.hebrew_voice || VOICES.HEBREW.Hila
             });
         }
         r.redirect(`${CONFIG.BASE_URL}/chat/settings`);

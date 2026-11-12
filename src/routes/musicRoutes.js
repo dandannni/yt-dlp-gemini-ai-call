@@ -1,7 +1,13 @@
 import express from "express";
 import twilio from "twilio";
 import { CONFIG } from "../config.js";
-import { gatherPlayOrSay, playInterruptible, generateTTS } from "../services/tts.js";
+import {
+    gatherPlayOrSay,
+    gatherSegmentsOrSay,
+    playInterruptible,
+    playSegmentsInterruptible,
+    getUserTtsOptions
+} from "../services/tts.js";
 import { getPlayerSession } from "../services/player.js";
 import { searchAndDownloadMusic, musicQueue, normalizeMusicQuery } from "../services/music.js";
 import { analyzeAudioIntent } from "../services/gemini.js";
@@ -209,11 +215,30 @@ router.all("/process-search", async (req, res) => {
     await saveMusicHistory(caller, query);
     searchAndDownloadMusic(req.body.CallSid, query, { isLong });
 
-    // Dynamic prompt speaking recognized song query aloud!
-    const searchPrompt = isEn ? `Searching for ${query}...` : `מחפש את ${query}...`;
-    await playInterruptible(r, searchPrompt, `${CONFIG.BASE_URL}/music/wait-loop`, {
-        voice: isEn ? user.settings?.english_voice : user.settings?.hebrew_voice
-    });
+    // Dynamic prompt speaking recognized song query aloud cleanly across languages
+    const ttsOpts = getUserTtsOptions(user);
+    if (isEn) {
+        await playSegmentsInterruptible(
+            r,
+            [
+                { text: "Searching for", voice: ttsOpts.english_voice },
+                { text: query },
+                { text: "...", voice: ttsOpts.english_voice }
+            ],
+            `${CONFIG.BASE_URL}/music/wait-loop`,
+            ttsOpts
+        );
+    } else {
+        await playSegmentsInterruptible(
+            r,
+            [
+                { text: "מחפש את", voice: ttsOpts.hebrew_voice },
+                { text: query }
+            ],
+            `${CONFIG.BASE_URL}/music/wait-loop`,
+            ttsOpts
+        );
+    }
     r.redirect(`${CONFIG.BASE_URL}/music/wait-loop`);
     res.type("text/xml").send(r.toString());
 });
@@ -248,9 +273,8 @@ router.all("/wait-loop", async (req, res) => {
         playerState.offset = 0;
         playerState.isPaused = false;
         playerState.volume = 1.0;
-        if (!playerState.returnUrl) {
-            playerState.returnUrl = `${CONFIG.BASE_URL}/music/menu`;
-        }
+        playerState.playlist = null;
+        playerState.returnUrl = `${CONFIG.BASE_URL}/music/menu`;
 
         r.redirect(`${CONFIG.BASE_URL}/player-play`);
         return res.type("text/xml").send(r.toString());
@@ -291,22 +315,21 @@ router.all("/browse", async (req, res) => {
     }
 
     const currentItem = browse.list[browse.index];
-    let prompt = isEn
-        ? `${currentItem}. Press 5 to play, 6 for next, 4 for previous.`
-        : `${currentItem}. לחץ 5 להשמעה, 6 להבא, 4 לקודם.`;
+    const ttsOpts = getUserTtsOptions(user);
+    const tailText = isEn
+        ? `Press 5 to play, 6 for next, 4 for previous.${browse.type === "likes" ? " 9 to remove." : ""} Star to return.`
+        : `לחץ 5 להשמעה, 6 להבא, 4 לקודם.${browse.type === "likes" ? " 9 למחיקה." : ""} כוכבית לחזרה.`;
 
-    if (browse.type === "likes") {
-        prompt += isEn ? " 9 to remove." : " 9 למחיקה.";
-    }
-    prompt += isEn ? " Star to return." : " כוכבית לחזרה.";
-
-    await gatherPlayOrSay(
+    await gatherSegmentsOrSay(
         r,
-        prompt,
+        [
+            { text: currentItem },
+            { text: tailText, voice: isEn ? ttsOpts.english_voice : ttsOpts.hebrew_voice }
+        ],
         `${CONFIG.BASE_URL}/music/browse-action`,
         1,
         10,
-        { voice: isEn ? user.settings?.english_voice : user.settings?.hebrew_voice }
+        ttsOpts
     );
 
     r.redirect(`${CONFIG.BASE_URL}/music/menu`);

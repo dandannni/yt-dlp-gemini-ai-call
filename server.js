@@ -38,7 +38,7 @@ app.use((req, res, next) => {
     if (!req.path.startsWith("/audio") && !req.path.startsWith("/music")) {
         const caller = req.body?.From || req.query?.From || "web";
         const digits = req.body?.Digits !== undefined ? `[DTMF: "${req.body.Digits}"]` : "";
-        console.log(`[HTTP] נ“² ${req.method} ${req.originalUrl} | Caller: ${caller} ${digits}`);
+        console.log(`[HTTP] 📲 ${req.method} ${req.originalUrl} | Caller: ${caller} ${digits}`);
     }
     next();
 });
@@ -47,7 +47,34 @@ app.use((req, res, next) => {
 // Health Check & Uptime Monitor
 // ------------------------------------------------------------------------------
 app.get("/", (req, res) => {
-    res.send("נ€ Voice OS v10.0 Enterprise Online! Connected and ready.");
+    res.send("🚀 Voice OS v10.0 Enterprise Online! Connected and ready.");
+});
+
+app.get("/health", (req, res) => {
+    const cachedPodcasts = [];
+    for (let id = 1; id <= 6; id++) {
+        const metaPath = path.resolve(CONFIG.DOWNLOAD_DIR, `podcast_${id}.json`);
+        const mp3Path = path.resolve(CONFIG.DOWNLOAD_DIR, `podcast_${id}.mp3`);
+        if (fs.existsSync(mp3Path)) {
+            let meta = {};
+            try {
+                if (fs.existsSync(metaPath)) meta = JSON.parse(fs.readFileSync(metaPath, "utf-8"));
+            } catch (_) {}
+            cachedPodcasts.push({
+                id,
+                title: meta.title || null,
+                bytes: fs.statSync(mp3Path).size,
+                compact: Boolean(meta.compact)
+            });
+        }
+    }
+    res.json({
+        status: "ok",
+        version: "10.0.0",
+        baseUrl: CONFIG.BASE_URL,
+        renderExternalUrl: process.env.RENDER_EXTERNAL_URL || null,
+        cachedPodcasts
+    });
 });
 
 // ------------------------------------------------------------------------------
@@ -63,7 +90,7 @@ async function serveAudioFile(req, res) {
         const callSid = req.query.callSid;
         const token = req.query.token;
         if (!verifyStreamToken(callSid, token)) {
-            console.warn(`[Security] נ« Blocked direct track access: ${filename} from IP ${req.ip}`);
+            console.warn(`[Security] 🚫 Blocked direct track access: ${filename} from IP ${req.ip}`);
             return res.status(403).send("403 Forbidden: Audio is strictly accessible via active whitelisted phone calls.");
         }
     }
@@ -154,11 +181,13 @@ async function startServer() {
     await initDB();
     app.listen(CONFIG.PORT, () => {
         console.log(`====================================================`);
-        console.log(`נ€ Voice OS v10.0 running on Port ${CONFIG.PORT}`);
-        console.log(`נ Base URL: ${CONFIG.BASE_URL}`);
+        console.log(`🚀 Voice OS v10.0 running on Port ${CONFIG.PORT}`);
+        console.log(`🌐 Base URL: ${CONFIG.BASE_URL}`);
         console.log(`====================================================`);
         warmupStaticPrompts().catch(() => {});
-        syncLatestPodcastEpisodes().catch((err) => console.error("[Startup] Podcast sync error:", err.message));
+        setTimeout(() => {
+            syncLatestPodcastEpisodes().catch((err) => console.error("[Startup] Podcast sync error:", err.message));
+        }, 5000);
         setInterval(() => {
             syncLatestPodcastEpisodes().catch((err) => console.error("[Cron] Podcast sync error:", err.message));
         }, 30 * 60 * 1000);

@@ -1,12 +1,14 @@
 import express from "express";
 import twilio from "twilio";
-import path from "path";
-import fs from "fs";
 import { CONFIG } from "../config.js";
-import { gatherPlayOrSay, playInterruptible } from "../services/tts.js";
+import {
+    gatherPlayOrSay,
+    gatherSegmentsOrSay,
+    getUserTtsOptions
+} from "../services/tts.js";
 import { getPlayerSession } from "../services/player.js";
 import { searchAndDownloadMusic } from "../services/music.js";
-import { getUser, ensureTrackCachedOnDisk } from "../db.js";
+import { getUser } from "../db.js";
 
 const router = express.Router();
 const VoiceResponse = twilio.twiml.VoiceResponse;
@@ -15,7 +17,7 @@ export const FEATURED_ALBUMS = [
     {
         id: 1,
         title: "Dua Lipa Hits & Albums",
-        titleHe: "׳“׳•׳׳” ׳׳™׳₪׳” - ׳׳”׳™׳˜׳™׳ ׳•׳׳׳‘׳•׳׳™׳",
+        titleHe: "דואה ליפה - להיטים ואלבומים",
         artist: "Dua Lipa",
         tracks: [
             { title: "Dua Lipa - Levitating", file: "dua_lipa_levitating.mp3" },
@@ -31,7 +33,7 @@ export const FEATURED_ALBUMS = [
     {
         id: 2,
         title: "Taylor Swift Top Hits",
-        titleHe: "׳˜׳™׳™׳׳•׳¨ ׳¡׳•׳•׳™׳₪׳˜ - ׳”׳׳”׳™׳˜׳™׳ ׳”׳’׳“׳•׳׳™׳",
+        titleHe: "טיילור סוויפט - הלהיטים הגדולים",
         artist: "Taylor Swift",
         tracks: [
             { title: "Taylor Swift - Cruel Summer", file: "taylor_swift_cruel_summer.mp3" },
@@ -47,7 +49,7 @@ export const FEATURED_ALBUMS = [
     {
         id: 3,
         title: "Valhalla Calling & Viking Anthems",
-        titleHe: "׳•׳׳׳”׳׳׳” ׳§׳•׳׳™׳ ׳’ ׳•׳”׳׳ ׳•׳ ׳™׳ ׳•׳™׳§׳™׳ ׳’׳™׳™׳",
+        titleHe: "ואלהאלה קולינג והמנונים ויקינגיים",
         artist: "Miracle of Sound & Peyton Parrish",
         tracks: [
             { title: "Miracle of Sound - Valhalla Calling", file: "valhalla_calling_miracle.mp3" },
@@ -61,7 +63,7 @@ export const FEATURED_ALBUMS = [
     {
         id: 4,
         title: "Alan Walker Famous Songs",
-        titleHe: "׳׳׳ ׳•׳•׳§׳¨ - ׳›׳ ׳”׳©׳™׳¨׳™׳ ׳”׳׳•׳›׳¨׳™׳",
+        titleHe: "אלן ווקר - כל השירים המוכרים",
         artist: "Alan Walker",
         tracks: [
             { title: "Alan Walker - Faded", file: "alan_walker_faded.mp3" },
@@ -77,7 +79,7 @@ export const FEATURED_ALBUMS = [
     {
         id: 5,
         title: "Spotify Global Top Streamed Hits",
-        titleHe: "׳”׳©׳™׳¨׳™׳ ׳”׳׳•׳©׳׳¢׳™׳ ׳‘׳™׳•׳×׳¨ ׳‘׳¢׳•׳׳ ׳‘׳¡׳₪׳•׳˜׳™׳₪׳™׳™",
+        titleHe: "השירים המושמעים ביותר בעולם בספוטיפיי",
         artist: "Global Chart Toppers",
         tracks: [
             { title: "David Guetta & Bebe Rexha - I'm Good (Blue)", file: "david_guetta_im_good_blue.mp3" },
@@ -157,7 +159,7 @@ function getAlbumSession(callSid) {
     return albumSessions.get(callSid);
 }
 
-function startTrackPlayback(callSid, trackObj, r, isEn, user, playlistContext = null) {
+function startTrackPlayback(callSid, trackObj, r, playlistContext = null) {
     const title = typeof trackObj === "string" ? trackObj : trackObj.title;
     const file = typeof trackObj === "object" ? trackObj.file : null;
     const playerState = getPlayerSession(callSid);
@@ -169,10 +171,7 @@ function startTrackPlayback(callSid, trackObj, r, isEn, user, playlistContext = 
     playerState.isPaused = false;
     playerState.volume = 1.0;
     playerState.returnUrl = `${CONFIG.BASE_URL}/albums/browse`;
-
-    if (playlistContext) {
-        playerState.playlist = playlistContext;
-    }
+    playerState.playlist = playlistContext || null;
 
     // Instant pre-downloaded MP3 playback from MongoDB Atlas / Disk Cache
     if (file) {
@@ -196,8 +195,9 @@ router.all("/menu", async (req, res) => {
     const caller = req.body.From;
     const user = await getUser(caller);
     const isEn = user.settings?.language !== "he";
+    const ttsOpts = getUserTtsOptions(user);
 
-    console.log(`[Albums] נ’¿ [Call: ${req.body.CallSid}] Opening Albums & Playlists Menu`);
+    console.log(`[Albums] 💿 [Call: ${req.body.CallSid}] Opening Albums & Playlists Menu`);
 
     const prompt = isEn
         ? "Featured Albums. Press 1 for Dua Lipa, 2 for Taylor Swift, 3 for Valhalla Calling, 4 for Alan Walker, 5 for Spotify Top Hits, 6 for Imagine Dragons, 7 for Ariana Grande, 8 for EDM and Pop Anthems, Star for main menu."
@@ -209,7 +209,7 @@ router.all("/menu", async (req, res) => {
         `${CONFIG.BASE_URL}/albums/select`,
         1,
         8,
-        { voice: isEn ? user.settings?.english_voice : user.settings?.hebrew_voice }
+        ttsOpts
     );
 
     r.redirect(`${CONFIG.BASE_URL}/twiml`);
@@ -222,9 +222,6 @@ router.all("/menu", async (req, res) => {
 router.all("/select", async (req, res) => {
     const r = new VoiceResponse();
     const session = getAlbumSession(req.body.CallSid);
-    const caller = req.body.From;
-    const user = await getUser(caller);
-    const isEn = user.settings?.language !== "he";
     const key = req.body.Digits;
 
     if (key === "*") {
@@ -244,7 +241,7 @@ router.all("/select", async (req, res) => {
     session.tracks = [...selected.tracks];
     session.trackIndex = 0;
 
-    console.log(`[Albums] נµ [Call: ${req.body.CallSid}] Selected "${selected.title}" (${session.tracks.length} tracks)`);
+    console.log(`[Albums] 🎵 [Call: ${req.body.CallSid}] Selected "${selected.title}" (${session.tracks.length} tracks)`);
     r.redirect(`${CONFIG.BASE_URL}/albums/browse`);
     res.type("text/xml").send(r.toString());
 });
@@ -258,6 +255,7 @@ router.all("/browse", async (req, res) => {
     const caller = req.body.From;
     const user = await getUser(caller);
     const isEn = user.settings?.language !== "he";
+    const ttsOpts = getUserTtsOptions(user);
 
     if (!session.tracks || session.tracks.length === 0) {
         r.redirect(`${CONFIG.BASE_URL}/albums/menu`);
@@ -267,17 +265,23 @@ router.all("/browse", async (req, res) => {
     const trackObj = session.tracks[session.trackIndex];
     const trackTitle = typeof trackObj === "string" ? trackObj : trackObj.title;
 
-    const prompt = isEn
-        ? `${trackTitle}. Press 5 to play, 6 for next song, 4 for previous song, 1 to play album on shuffle, Star for album menu.`
-        : `${trackTitle}. ׳׳—׳¥ 5 ׳׳”׳©׳׳¢׳”, 6 ׳׳©׳™׳¨ ׳”׳‘׳, 4 ׳׳©׳™׳¨ ׳”׳§׳•׳“׳, 1 ׳׳”׳©׳׳¢׳” ׳‘׳¢׳¨׳‘׳•׳‘, ׳›׳•׳›׳‘׳™׳× ׳׳×׳₪׳¨׳™׳˜ ׳׳׳‘׳•׳׳™׳.`;
+    const segments = isEn
+        ? [
+            { text: trackTitle },
+            { text: "Press 5 to play, 6 for next song, 4 for previous song, 1 to play album on shuffle, Star for album menu.", voice: ttsOpts.english_voice }
+        ]
+        : [
+            { text: trackTitle },
+            { text: "לחץ 5 להשמעה, 6 לשיר הבא, 4 לשיר הקודם, 1 להשמעה בערבוב, כוכבית לתפריט אלבומים.", voice: ttsOpts.hebrew_voice }
+        ];
 
-    await gatherPlayOrSay(
+    await gatherSegmentsOrSay(
         r,
-        prompt,
+        segments,
         `${CONFIG.BASE_URL}/albums/action`,
         1,
         10,
-        { voice: isEn ? user.settings?.english_voice : user.settings?.hebrew_voice }
+        ttsOpts
     );
 
     r.redirect(`${CONFIG.BASE_URL}/albums/menu`);
@@ -290,9 +294,6 @@ router.all("/browse", async (req, res) => {
 router.all("/action", async (req, res) => {
     const r = new VoiceResponse();
     const session = getAlbumSession(req.body.CallSid);
-    const caller = req.body.From;
-    const user = await getUser(caller);
-    const isEn = user.settings?.language !== "he";
     const key = req.body.Digits;
 
     if (key === "*") {
@@ -313,8 +314,8 @@ router.all("/action", async (req, res) => {
             currentIndex: 0
         };
 
-        console.log(`[Albums] נ”€ [Call: ${req.body.CallSid}] Starting shuffle playback with: "${currentTrack.title || currentTrack}"`);
-        startTrackPlayback(req.body.CallSid, currentTrack, r, isEn, user, playlistContext);
+        console.log(`[Albums] 🔀 [Call: ${req.body.CallSid}] Starting shuffle playback with: "${currentTrack.title || currentTrack}"`);
+        startTrackPlayback(req.body.CallSid, currentTrack, r, playlistContext);
         return res.type("text/xml").send(r.toString());
     }
 
@@ -327,27 +328,19 @@ router.all("/action", async (req, res) => {
             currentIndex: session.trackIndex
         };
 
-        console.log(`[Albums] ג–¶ן¸ [Call: ${req.body.CallSid}] Playing track: "${currentTrack.title || currentTrack}" (Index: ${session.trackIndex})`);
-        startTrackPlayback(req.body.CallSid, currentTrack, r, isEn, user, playlistContext);
+        console.log(`[Albums] ▶️ [Call: ${req.body.CallSid}] Playing track: "${currentTrack.title || currentTrack}" (Index: ${session.trackIndex})`);
+        startTrackPlayback(req.body.CallSid, currentTrack, r, playlistContext);
         return res.type("text/xml").send(r.toString());
     }
 
     if (key === "6") {
-        if (session.trackIndex < session.tracks.length - 1) {
-            session.trackIndex++;
-        } else {
-            session.trackIndex = 0; // wrap around
-        }
+        session.trackIndex = (session.trackIndex + 1) % session.tracks.length;
         r.redirect(`${CONFIG.BASE_URL}/albums/browse`);
         return res.type("text/xml").send(r.toString());
     }
 
     if (key === "4") {
-        if (session.trackIndex > 0) {
-            session.trackIndex--;
-        } else {
-            session.trackIndex = session.tracks.length - 1; // wrap around
-        }
+        session.trackIndex = (session.trackIndex - 1 + session.tracks.length) % session.tracks.length;
         r.redirect(`${CONFIG.BASE_URL}/albums/browse`);
         return res.type("text/xml").send(r.toString());
     }

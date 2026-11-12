@@ -2,7 +2,13 @@ import express from "express";
 import twilio from "twilio";
 import { CONFIG } from "../config.js";
 import { getYnetMivzakim } from "../services/news.js";
-import { gatherPlayOrSay, playInterruptible } from "../services/tts.js";
+import {
+    gatherPlayOrSay,
+    gatherSegmentsOrSay,
+    playInterruptible,
+    playSegmentsInterruptible,
+    getUserTtsOptions
+} from "../services/tts.js";
 import { getUser } from "../db.js";
 
 const router = express.Router();
@@ -22,29 +28,34 @@ function getNewsSession(callSid) {
  */
 router.all("/menu", async (req, res) => {
     const r = new VoiceResponse();
-    const session = getNewsSession(req.body.CallSid);
-    const caller = req.body.From;
-    const user = await getUser(caller);
-    const isEn = user.settings?.language !== "he";
+    try {
+        const session = getNewsSession(req.body.CallSid);
+        const caller = req.body.From;
+        const user = await getUser(caller);
+        const isEn = user.settings?.language !== "he";
+        const ttsOpts = getUserTtsOptions(user);
 
-    console.log(`[News] 📰 [Call: ${req.body.CallSid}] Opening Ynet Breaking News (Lang: ${isEn ? "English" : "Hebrew"})`);
+        console.log(`[News] 📰 [Call: ${req.body.CallSid}] Opening Ynet Breaking News (Lang: ${isEn ? "English" : "Hebrew"})`);
 
-    const items = await getYnetMivzakim();
-    if (!items || items.length === 0) {
-        console.warn(`[News] ⚠️ [Call: ${req.body.CallSid}] Could not fetch Ynet items`);
-        const errMsg = isEn ? "Could not load breaking news at this time." : "לא הצלחתי לטעון מבזקים כרגע.";
-        await playInterruptible(r, errMsg, `${CONFIG.BASE_URL}/twiml`, {
-            voice: isEn ? user.settings?.english_voice : user.settings?.hebrew_voice
-        });
+        const items = await getYnetMivzakim();
+        if (!items || items.length === 0) {
+            console.warn(`[News] ⚠️ [Call: ${req.body.CallSid}] Could not fetch Ynet items`);
+            const errMsg = isEn ? "Could not load breaking news at this time." : "לא הצלחתי לטעון מבזקים כרגע.";
+            await playInterruptible(r, errMsg, `${CONFIG.BASE_URL}/twiml`, ttsOpts);
+            r.redirect(`${CONFIG.BASE_URL}/twiml`);
+            return res.type("text/xml").send(r.toString());
+        }
+
+        console.log(`[News] ⚡ [Call: ${req.body.CallSid}] Loaded ${items.length} Ynet flash news items`);
+        session.items = items;
+        session.index = 0;
+        r.redirect(`${CONFIG.BASE_URL}/news/read`);
+        return res.type("text/xml").send(r.toString());
+    } catch (err) {
+        console.error(`[News] ❌ /menu error:`, err.message);
         r.redirect(`${CONFIG.BASE_URL}/twiml`);
         return res.type("text/xml").send(r.toString());
     }
-
-    console.log(`[News] ⚡ [Call: ${req.body.CallSid}] Loaded ${items.length} Ynet flash news items`);
-    session.items = items;
-    session.index = 0;
-    r.redirect(`${CONFIG.BASE_URL}/news/read`);
-    res.type("text/xml").send(r.toString());
 });
 
 /**
@@ -52,30 +63,34 @@ router.all("/menu", async (req, res) => {
  */
 router.all("/read", async (req, res) => {
     const r = new VoiceResponse();
-    const session = getNewsSession(req.body.CallSid);
-    const caller = req.body.From;
-    const user = await getUser(caller);
-    const isEn = user.settings?.language !== "he";
+    try {
+        const session = getNewsSession(req.body.CallSid);
+        const caller = req.body.From;
+        const user = await getUser(caller);
+        const isEn = user.settings?.language !== "he";
+        const ttsOpts = getUserTtsOptions(user);
 
-    if (!session.items || session.items.length === 0) {
-        r.redirect(`${CONFIG.BASE_URL}/twiml`);
-        return res.type("text/xml").send(r.toString());
+        if (!session.items || session.items.length === 0) {
+            r.redirect(`${CONFIG.BASE_URL}/twiml`);
+            return res.type("text/xml").send(r.toString());
+        }
+
+        const current = session.items[session.index];
+
+        if (isEn) {
+            const segments = [];
+            if (current.time) segments.push({ text: `Time ${current.time}.`, voice: ttsOpts.english_voice });
+            segments.push({ text: current.title, voice: ttsOpts.hebrew_voice });
+            segments.push({ text: "Press 6 for next, 4 for previous, 8 for details, Star for menu.", voice: ttsOpts.english_voice });
+            await gatherSegmentsOrSay(r, segments, `${CONFIG.BASE_URL}/news/action`, 1, 10, ttsOpts);
+        } else {
+            const timePrefix = current.time ? `שעה ${current.time}. ` : "";
+            const prompt = `${timePrefix}${current.title}. לחץ 6 למבזק הבא, 4 לקודם, 8 לפרטים, כוכבית לתפריט.`;
+            await gatherPlayOrSay(r, prompt, `${CONFIG.BASE_URL}/news/action`, 1, 10, ttsOpts);
+        }
+    } catch (err) {
+        console.error(`[News] ❌ /read error:`, err.message);
     }
-
-    const current = session.items[session.index];
-    const timePrefix = current.time ? (isEn ? `Time ${current.time}. ` : `שעה ${current.time}. `) : "";
-    const prompt = isEn
-        ? `${timePrefix}${current.title}. Press 6 for next, 4 for previous, 8 for details, Star for menu.`
-        : `${timePrefix}${current.title}. לחץ 6 למבזק הבא, 4 לקודם, 8 לפרטים, כוכבית לתפריט.`;
-
-    await gatherPlayOrSay(
-        r,
-        prompt,
-        `${CONFIG.BASE_URL}/news/action`,
-        1,
-        10,
-        { voice: isEn ? user.settings?.english_voice : user.settings?.hebrew_voice }
-    );
 
     r.redirect(`${CONFIG.BASE_URL}/twiml`);
     res.type("text/xml").send(r.toString());
@@ -86,42 +101,63 @@ router.all("/read", async (req, res) => {
  */
 router.all("/action", async (req, res) => {
     const r = new VoiceResponse();
-    const session = getNewsSession(req.body.CallSid);
-    const caller = req.body.From;
-    const user = await getUser(caller);
-    const isEn = user.settings?.language !== "he";
-    const key = req.body.Digits;
+    try {
+        const session = getNewsSession(req.body.CallSid);
+        const caller = req.body.From;
+        const user = await getUser(caller);
+        const isEn = user.settings?.language !== "he";
+        const ttsOpts = getUserTtsOptions(user);
+        const key = req.body.Digits;
 
-    console.log(`[News] 🔘 [Call: ${req.body.CallSid}] News action key: "${key}" (Index: ${session.index})`);
+        console.log(`[News] 🔘 [Call: ${req.body.CallSid}] News action key: "${key}" (Index: ${session.index})`);
 
-    if (key === "*") {
-        r.redirect(`${CONFIG.BASE_URL}/twiml`);
-        return res.type("text/xml").send(r.toString());
-    }
+        if (key === "*" || !session.items || session.items.length === 0) {
+            r.redirect(`${CONFIG.BASE_URL}/twiml`);
+            return res.type("text/xml").send(r.toString());
+        }
 
-    if (key === "6") {
-        if (session.index < session.items.length - 1) session.index++;
-        r.redirect(`${CONFIG.BASE_URL}/news/read`);
-        return res.type("text/xml").send(r.toString());
-    }
+        if (key === "6") {
+            session.index = (session.index + 1) % session.items.length;
+            r.redirect(`${CONFIG.BASE_URL}/news/read`);
+            return res.type("text/xml").send(r.toString());
+        }
 
-    if (key === "4") {
-        if (session.index > 0) session.index--;
-        r.redirect(`${CONFIG.BASE_URL}/news/read`);
-        return res.type("text/xml").send(r.toString());
-    }
+        if (key === "4") {
+            session.index = (session.index - 1 + session.items.length) % session.items.length;
+            r.redirect(`${CONFIG.BASE_URL}/news/read`);
+            return res.type("text/xml").send(r.toString());
+        }
 
-    if (key === "8") {
-        const current = session.items[session.index];
-        const detailText = isEn
-            ? `Reported by ${current.creator}. ${current.details}`
-            : `מאת ${current.creator}. ${current.details}`;
-        console.log(`[News] 📖 [Call: ${req.body.CallSid}] Reading full news snippet for "${current.title}"`);
-        await playInterruptible(r, detailText, `${CONFIG.BASE_URL}/news/read`, {
-            voice: isEn ? user.settings?.english_voice : user.settings?.hebrew_voice
-        });
-        r.redirect(`${CONFIG.BASE_URL}/news/read`);
-        return res.type("text/xml").send(r.toString());
+        if (key === "8") {
+            const current = session.items[session.index];
+            let details = (current.details || current.title || "").trim();
+            if (details.length > 650) {
+                details = details.slice(0, 650).replace(/\s+\S*$/, "") + ".";
+            }
+            console.log(`[News] 📖 [Call: ${req.body.CallSid}] Reading full news snippet for "${current.title}"`);
+
+            if (isEn) {
+                await playSegmentsInterruptible(
+                    r,
+                    [
+                        { text: "Reported by", voice: ttsOpts.english_voice },
+                        { text: `${current.creator}. ${details}`, voice: ttsOpts.hebrew_voice }
+                    ],
+                    `${CONFIG.BASE_URL}/news/read`,
+                    ttsOpts
+                );
+            } else {
+                const detailText = `מאת ${current.creator}. ${details}`;
+                await playInterruptible(r, detailText, `${CONFIG.BASE_URL}/news/read`, {
+                    ...ttsOpts,
+                    voice: ttsOpts.hebrew_voice
+                });
+            }
+            r.redirect(`${CONFIG.BASE_URL}/news/read`);
+            return res.type("text/xml").send(r.toString());
+        }
+    } catch (err) {
+        console.error(`[News] ❌ /action error:`, err.message);
     }
 
     r.redirect(`${CONFIG.BASE_URL}/news/read`);

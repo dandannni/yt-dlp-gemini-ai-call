@@ -1,4 +1,5 @@
 import { spawn } from "child_process";
+import { Readable } from "stream";
 import path from "path";
 import fs from "fs";
 import { CONFIG } from "../config.js";
@@ -58,23 +59,60 @@ export const PODCAST_CATALOG = [
     }
 ];
 
+function decodeHtmlEntities(str) {
+    return (str || "")
+        .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/gi, "$1")
+        .replace(/<[^>]+>/g, " ")
+        .replace(/&quot;/g, '"')
+        .replace(/&#39;|&#x27;|&apos;/gi, "'")
+        .replace(/&amp;/g, "&")
+        .replace(/&lt;/g, "<")
+        .replace(/&gt;/g, ">")
+        .replace(/&nbsp;/g, " ")
+        .replace(/[\u200E\u200F\u202A-\u202E\uFEFF]/g, "");
+}
+
 // Clean titles for phone IVR speech
 export function cleanPodcastTitle(raw) {
     if (!raw) return "Episode";
-    let t = raw
-        .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/gi, "$1")
-        .replace(/<[^>]+>/g, "")
-        .replace(/&quot;/g, '"')
-        .replace(/&#39;/g, "'")
-        .replace(/&amp;/g, "&")
-        .replace(/&nbsp;/g, " ")
-        .replace(/[\u200E\u200F\u202A-\u202E\uFEFF]/g, "")
+    let t = decodeHtmlEntities(raw)
         .replace(/\[[^\]]*\]/g, "") // strip [עושים היסטוריה] etc
         .replace(/\(ש\.ח\.?\)/g, "") // strip (ש.ח.)
+        .replace(/\|/g, " - ")
         .replace(/\s+/g, " ")
         .trim();
-    if (t.length > 75) t = t.slice(0, 72) + "...";
+    if (t.length > 90) t = t.slice(0, 87).replace(/\s+\S*$/, "") + "...";
     return t || "Episode";
+}
+
+export function cleanPodcastDescription(raw) {
+    if (!raw) return "";
+    let d = decodeHtmlEntities(raw)
+        .replace(/https?:\/\/\S+/g, "") // strip raw URLs from show notes
+        .replace(/\s+/g, " ")
+        .trim();
+    if (d.length > 550) {
+        d = d.slice(0, 550).replace(/\s+\S*$/, "") + ".";
+    }
+    return d;
+}
+
+/**
+ * Trim huge podcast RSS feeds (e.g. 2MB+ Megaphone XML) down to the first N items
+ * before passing to rss-parser so CPU & RAM stay minimal on cloud servers.
+ */
+function trimFeedXml(xmlText, maxItems = 12) {
+    if (!xmlText || xmlText.length < 150000) return xmlText;
+    let count = 0;
+    let idx = 0;
+    const lower = xmlText.toLowerCase();
+    while (count < maxItems) {
+        const pos = lower.indexOf("</item>", idx);
+        if (pos === -1) return xmlText;
+        idx = pos + 7;
+        count++;
+    }
+    return xmlText.slice(0, idx) + "\n</channel>\n</rss>";
 }
 
 // Fallback regex XML parser if rss-parser encounters stream or encoding anomalies
@@ -87,16 +125,19 @@ function parseFeedXMLRegex(xmlText) {
         const titleMatch = itemBlock.match(/<title>(?:<!\[CDATA\[)?([\s\S]*?)(?:\]\]>)?<\/title>/i);
         const encMatch = itemBlock.match(/<enclosure[^>]+url=["']([^"']+)["']/i);
         const linkMatch = itemBlock.match(/<link>(?:<!\[CDATA\[)?([\s\S]*?)(?:\]\]>)?<\/link>/i);
+        const descMatch = itemBlock.match(/<(?:itunes:summary|description)>(?:<!\[CDATA\[)?([\s\S]*?)(?:\]\]>)?<\/(?:itunes:summary|description)>/i);
         const pubDateMatch = itemBlock.match(/<pubDate>(?:<!\[CDATA\[)?([\s\S]*?)(?:\]\]>)?<\/pubDate>/i);
 
         const rawUrl = encMatch ? encMatch[1] : (linkMatch ? linkMatch[1] : "");
         const audioUrl = (rawUrl || "").replace(/&amp;/g, "&").trim();
         const rawTitle = titleMatch ? titleMatch[1] : "Episode";
+        const rawDesc = descMatch ? descMatch[1] : "";
 
         if (audioUrl) {
             items.push({
                 index: items.length,
                 title: cleanPodcastTitle(rawTitle),
+                description: cleanPodcastDescription(rawDesc),
                 pubDate: pubDateMatch ? pubDateMatch[1] : "",
                 audioUrl
             });
@@ -108,6 +149,71 @@ function parseFeedXMLRegex(xmlText) {
 // In-memory cache for parsed feeds (refreshed every 20 minutes)
 const feedCache = new Map();
 const CACHE_TTL_MS = 20 * 60 * 1000;
+
+// Redirect resolution cache (Podtrac -> pdst -> pscrb -> Megaphone/CDN)
+const resolvedUrlCache = new Map();
+const inFlightResolutions = new Map();
+const RESOLVED_TTL_MS = 30 * 60 * 1000;
+
+export async function resolveDirectAudioUrl(url) {
+    if (!url || (!url.startsWith("http://") && !url.startsWith("https://"))) return url;
+
+    const cached = resolvedUrlCache.get(url);
+    if (cached && (Date.now() - cached.timestamp < RESOLVED_TTL_MS)) {
+        return cached.finalUrl;
+    }
+
+    if (inFlightResolutions.has(url)) {
+        return inFlightResolutions.get(url);
+    }
+
+    const promise = (async () => {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 7000);
+        try {
+            const res = await fetch(url, {
+                method: "GET",
+                headers: {
+                    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+                    "Range": "bytes=0-0"
+                },
+                redirect: "follow",
+                signal: controller.signal
+            });
+            const finalUrl = (res.ok || res.status === 206) && res.url ? res.url : url;
+            try { controller.abort(); } catch (_) {}
+            clearTimeout(timer);
+            resolvedUrlCache.set(url, { finalUrl, timestamp: Date.now() });
+            return finalUrl;
+        } catch (_) {
+            clearTimeout(timer);
+            return url;
+        } finally {
+            inFlightResolutions.delete(url);
+        }
+    })();
+
+    inFlightResolutions.set(url, promise);
+    return promise;
+}
+
+export function getCachedPodcastAudioFilename(podcastId, episode) {
+    const audioFilename = `podcast_${podcastId}.mp3`;
+    const audioPath = path.resolve(CONFIG.DOWNLOAD_DIR, audioFilename);
+    if (!fs.existsSync(audioPath) || fs.statSync(audioPath).size < 50000) {
+        return null;
+    }
+    const metaPath = path.resolve(CONFIG.DOWNLOAD_DIR, `podcast_${podcastId}.json`);
+    if (fs.existsSync(metaPath) && episode) {
+        try {
+            const meta = JSON.parse(fs.readFileSync(metaPath, "utf-8"));
+            if (meta.title && episode.title && meta.title !== episode.title && meta.url !== episode.audioUrl) {
+                return null;
+            }
+        } catch (_) {}
+    }
+    return audioFilename;
+}
 
 export async function getPodcastEpisodes(podcastId) {
     const podcast = PODCAST_CATALOG.find(p => p.id === parseInt(podcastId));
@@ -122,28 +228,34 @@ export async function getPodcastEpisodes(podcastId) {
         let feedUrl = podcast.feedUrl;
         let episodes = [];
 
-        // Fetch with browser User-Agent to bypass Cloudflare / CDN anti-bot checks on podcast hosts
+        // Fetch with browser User-Agent + 8s timeout so Twilio webhooks never hang
         try {
             const res = await fetch(feedUrl, {
                 headers: {
                     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
                     "Accept": "application/rss+xml, application/xml, text/xml, */*"
-                }
+                },
+                signal: AbortSignal.timeout(8000)
             });
             if (res.ok) {
-                const xmlText = await res.text();
-                try {
-                    const parsed = await parser.parseString(xmlText);
-                    if (parsed && parsed.items && parsed.items.length > 0) {
-                        episodes = parsed.items.slice(0, 10).map((item, idx) => ({
-                            index: idx,
-                            title: cleanPodcastTitle(item.title),
-                            pubDate: item.pubDate,
-                            audioUrl: (item.enclosure?.url || item.link || "").replace(/&amp;/g, "&")
-                        })).filter(ep => ep.audioUrl);
+                const rawXml = await res.text();
+                const xmlText = trimFeedXml(rawXml, 12);
+                if (parser) {
+                    try {
+                        const parsed = await parser.parseString(xmlText);
+                        if (parsed && parsed.items && parsed.items.length > 0) {
+                            episodes = parsed.items.slice(0, 10).map((item, idx) => ({
+                                index: idx,
+                                title: cleanPodcastTitle(item.title),
+                                description: cleanPodcastDescription(item.contentSnippet || item.summary || item.content || ""),
+                                pubDate: item.pubDate,
+                                audioUrl: (item.enclosure?.url || item.link || "").replace(/&amp;/g, "&").trim()
+                            })).filter(ep => ep.audioUrl);
+                        }
+                    } catch (_) {
+                        episodes = parseFeedXMLRegex(xmlText);
                     }
-                } catch (_) {
-                    // Fallback to regex parsing if xml parser fails
+                } else {
                     episodes = parseFeedXMLRegex(xmlText);
                 }
             }
@@ -151,16 +263,20 @@ export async function getPodcastEpisodes(podcastId) {
             console.warn(`[Podcast] Direct fetch error for ${podcast.titleEn}:`, fetchErr.message);
         }
 
-        // Secondary fallback if direct fetch was blocked
-        if (episodes.length === 0) {
+        // Secondary fallback if direct fetch failed and rss-parser is loaded
+        if (episodes.length === 0 && parser) {
             try {
-                const parsed = await parser.parseURL(feedUrl);
+                const parsed = await Promise.race([
+                    parser.parseURL(feedUrl),
+                    new Promise((_, reject) => setTimeout(() => reject(new Error("parseURL timeout")), 6000))
+                ]);
                 if (parsed && parsed.items) {
                     episodes = parsed.items.slice(0, 10).map((item, idx) => ({
                         index: idx,
                         title: cleanPodcastTitle(item.title),
+                        description: cleanPodcastDescription(item.contentSnippet || item.summary || item.content || ""),
                         pubDate: item.pubDate,
-                        audioUrl: (item.enclosure?.url || item.link || "").replace(/&amp;/g, "&")
+                        audioUrl: (item.enclosure?.url || item.link || "").replace(/&amp;/g, "&").trim()
                     })).filter(ep => ep.audioUrl);
                 }
             } catch (pErr) {
@@ -168,38 +284,38 @@ export async function getPodcastEpisodes(podcastId) {
             }
         }
 
-        // Check if latest episode is cached on local disk
-        const cachedAudio = path.resolve(CONFIG.DOWNLOAD_DIR, `podcast_${podcast.id}.mp3`);
-        if (episodes.length > 0 && fs.existsSync(cachedAudio) && fs.statSync(cachedAudio).size > 100000) {
-            episodes[0].isCached = true;
-            episodes[0].localFile = `podcast_${podcast.id}.mp3`;
-            episodes[0].audioUrl = `${CONFIG.BASE_URL}/audio/podcast_${podcast.id}.mp3`;
-        }
-
         if (episodes.length > 0) {
             feedCache.set(podcast.id, {
                 timestamp: Date.now(),
                 episodes
             });
+            return episodes;
         }
 
-        return episodes;
+        // Return stale cache rather than failing if feed temporarily errored
+        if (cached && cached.episodes?.length > 0) {
+            console.warn(`[Podcast] Returning stale feed cache for ${podcast.titleEn}`);
+            return cached.episodes;
+        }
+        return [];
     } catch (err) {
         console.error(`Failed to fetch podcast ${podcast.title}:`, err.message);
-        return [];
+        return cached?.episodes || [];
     }
 }
 
 /**
- * Downloads a podcast episode via fast Node streaming fetch with redirect following
+ * Downloads & compactly transcodes a podcast episode into clean 16kHz mono telephone MP3
+ * (strips cover art and shrinks 140MB files to ~18MB so Render free tier never OOMs).
  */
 async function downloadPodcastEpisode(url, outputPath) {
     const tempPath = `${outputPath}.tmp`;
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 90000); // 90s safety timeout
+    const timeout = setTimeout(() => controller.abort(), 120000); // 120s max
 
     try {
-        const res = await fetch(url, {
+        const directUrl = await resolveDirectAudioUrl(url);
+        const res = await fetch(directUrl, {
             headers: {
                 "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
                 "Accept": "*/*"
@@ -212,91 +328,117 @@ async function downloadPodcastEpisode(url, outputPath) {
             throw new Error(`HTTP ${res.status} ${res.statusText}`);
         }
 
-        const dest = fs.createWriteStream(tempPath);
-        const reader = res.body.getReader();
-
-        while (true) {
-            const { done, value } = await reader.read();
-            if (done) break;
-            dest.write(value);
-        }
-        dest.end();
-
         await new Promise((resolve, reject) => {
-            dest.on("finish", resolve);
-            dest.on("error", reject);
+            const ff = spawn("ffmpeg", [
+                "-y",
+                "-probesize", "65536",
+                "-analyzeduration", "1000000",
+                "-i", "pipe:0",
+                "-vn",
+                "-map", "0:a:0",
+                "-c:a", "libmp3lame",
+                "-b:a", "32k",
+                "-ac", "1",
+                "-ar", "16000",
+                "-f", "mp3",
+                tempPath
+            ]);
+
+            ff.stdin.on("error", () => {});
+            ff.stderr.on("data", () => {});
+
+            const nodeStream = Readable.fromWeb(res.body);
+            nodeStream.on("error", (err) => {
+                try { ff.kill("SIGKILL"); } catch (_) {}
+                reject(err);
+            });
+            nodeStream.pipe(ff.stdin);
+
+            ff.on("error", reject);
+            ff.on("close", (code) => {
+                if (code === 0 && fs.existsSync(tempPath) && fs.statSync(tempPath).size > 50000) {
+                    resolve();
+                } else {
+                    reject(new Error(`FFmpeg podcast transcode failed (code ${code})`));
+                }
+            });
         });
 
         clearTimeout(timeout);
 
-        if (fs.existsSync(tempPath) && fs.statSync(tempPath).size > 100000) {
-            if (fs.existsSync(outputPath)) {
-                try { fs.unlinkSync(outputPath); } catch (_) {}
-            }
-            fs.renameSync(tempPath, outputPath);
-            return true;
-        } else {
-            throw new Error("Downloaded file too small");
+        if (fs.existsSync(outputPath)) {
+            try { fs.unlinkSync(outputPath); } catch (_) {}
         }
+        fs.renameSync(tempPath, outputPath);
+        return true;
     } catch (err) {
         clearTimeout(timeout);
+        try { controller.abort(); } catch (_) {}
         try { if (fs.existsSync(tempPath)) fs.unlinkSync(tempPath); } catch (_) {}
         throw err;
     }
 }
 
+let isSyncRunning = false;
+
 /**
- * Background Service: Caches the single latest episode of each podcast to local disk.
- * When a new episode is detected, overwrites the old one so disk space is strictly bounded.
- * Syncs in parallel with fast streaming Node fetch for 0ms telephony playback.
+ * Background Service: Sequentially caches the compact latest episode of each podcast to disk.
+ * Sequential execution + 32kbps telephone transcoding avoids Render 512MB OOM crashes.
  */
 export async function syncLatestPodcastEpisodes() {
-    console.log("[Podcast Sync] 🔄 Checking and syncing latest podcast episodes to local disk cache...");
-    const syncTasks = PODCAST_CATALOG.map(async (podcast) => {
-        try {
-            const episodes = await getPodcastEpisodes(podcast.id);
-            if (!episodes || episodes.length === 0) return;
+    if (isSyncRunning) return;
+    isSyncRunning = true;
+    console.log("[Podcast Sync] 🔄 Checking and syncing latest podcast episodes to compact disk cache...");
 
-            const latestEp = episodes[0];
-            const metaFilename = `podcast_${podcast.id}.json`;
-            const audioFilename = `podcast_${podcast.id}.mp3`;
-            const metaPath = path.resolve(CONFIG.DOWNLOAD_DIR, metaFilename);
-            const audioPath = path.resolve(CONFIG.DOWNLOAD_DIR, audioFilename);
+    try {
+        for (const podcast of PODCAST_CATALOG) {
+            try {
+                const episodes = await getPodcastEpisodes(podcast.id);
+                if (!episodes || episodes.length === 0) continue;
 
-            let needDownload = true;
-            if (fs.existsSync(metaPath) && fs.existsSync(audioPath) && fs.statSync(audioPath).size > 100000) {
-                try {
-                    const meta = JSON.parse(fs.readFileSync(metaPath, "utf-8"));
-                    if (meta.url === latestEp.audioUrl && meta.title === latestEp.title) {
-                        needDownload = false;
-                    }
-                } catch (_) {}
+                const latestEp = episodes[0];
+                const metaFilename = `podcast_${podcast.id}.json`;
+                const audioFilename = `podcast_${podcast.id}.mp3`;
+                const metaPath = path.resolve(CONFIG.DOWNLOAD_DIR, metaFilename);
+                const audioPath = path.resolve(CONFIG.DOWNLOAD_DIR, audioFilename);
+
+                let needDownload = true;
+                if (fs.existsSync(metaPath) && fs.existsSync(audioPath) && fs.statSync(audioPath).size > 50000) {
+                    try {
+                        const meta = JSON.parse(fs.readFileSync(metaPath, "utf-8"));
+                        if (meta.url === latestEp.audioUrl && meta.title === latestEp.title && meta.compact === true) {
+                            needDownload = false;
+                        }
+                    } catch (_) {}
+                }
+
+                if (needDownload) {
+                    console.log(`[Podcast Sync] 📥 Downloading & optimizing latest episode for ${podcast.titleEn} ("${latestEp.title}")...`);
+                    await downloadPodcastEpisode(latestEp.audioUrl, audioPath);
+                    fs.writeFileSync(metaPath, JSON.stringify({
+                        id: podcast.id,
+                        title: latestEp.title,
+                        titleEn: podcast.titleEn,
+                        url: latestEp.audioUrl,
+                        pubDate: latestEp.pubDate,
+                        compact: true,
+                        updated: Date.now()
+                    }, null, 2));
+                    console.log(`[Podcast Sync] ✅ Cached ${podcast.titleEn} (${(fs.statSync(audioPath).size / 1024 / 1024).toFixed(1)} MB)`);
+                }
+
+                // Pre-warm static TTS announcement prompts for this latest episode in both modes
+                const enPrompt = `Episode 1. Press 5 to play, 6 for next episode, 4 for previous episode, 8 for details, Star for menu.`;
+                const hePrompt = `פרק 1. לחץ 5 להאזנה, 6 לפרק הבא, 4 לקודם, 8 לפרטים, כוכבית לתפריט.`;
+                generateTTS(latestEp.title, { isDynamic: false, hebrew_voice: VOICES.HEBREW.Hila, english_voice: VOICES.ENGLISH.Jenny }).catch(() => {});
+                generateTTS(enPrompt, { isDynamic: false, voice: VOICES.ENGLISH.Jenny }).catch(() => {});
+                generateTTS(hePrompt, { isDynamic: false, voice: VOICES.HEBREW.Hila }).catch(() => {});
+            } catch (err) {
+                console.error(`[Podcast Sync] ❌ Failed syncing ${podcast.titleEn}:`, err.message);
             }
-
-            if (needDownload) {
-                console.log(`[Podcast Sync] 📥 Downloading latest episode for ${podcast.titleEn} ("${latestEp.title}")...`);
-                await downloadPodcastEpisode(latestEp.audioUrl, audioPath);
-                fs.writeFileSync(metaPath, JSON.stringify({
-                    id: podcast.id,
-                    title: latestEp.title,
-                    titleEn: podcast.titleEn,
-                    url: latestEp.audioUrl,
-                    pubDate: latestEp.pubDate,
-                    updated: Date.now()
-                }, null, 2));
-                console.log(`[Podcast Sync] ✅ Successfully cached ${podcast.titleEn} to ${audioFilename} (${(fs.statSync(audioPath).size / 1024 / 1024).toFixed(1)} MB)`);
-            }
-
-            // Pre-warm the static TTS announcement prompts for this latest episode
-            const enPrompt = `Episode: ${latestEp.title}. Press 5 to play, 6 for next episode, 4 for previous episode, Star for menu.`;
-            const hePrompt = `פרק: ${latestEp.title}. לחץ 5 להאזנה, 6 לפרק הבא, 4 לקודם, כוכבית לתפריט.`;
-            generateTTS(enPrompt, { isDynamic: false, voice: VOICES.ENGLISH.Jenny }).catch(() => {});
-            generateTTS(hePrompt, { isDynamic: false, voice: VOICES.HEBREW.Hila }).catch(() => {});
-        } catch (err) {
-            console.error(`[Podcast Sync] ❌ Failed syncing ${podcast.titleEn}:`, err.message);
         }
-    });
-
-    await Promise.allSettled(syncTasks);
-    console.log("[Podcast Sync] ✨ Podcast episode sync completed.");
+        console.log("[Podcast Sync] ✨ Podcast episode sync completed.");
+    } finally {
+        isSyncRunning = false;
+    }
 }
