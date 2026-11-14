@@ -383,11 +383,15 @@ router.all("/play-reply", async (req, res) => {
         timeout: 2
     });
 
+    if (!session.pendingTtsFile && session.pendingReplyText) {
+        const replyOpts = (isHebrewText(session.pendingReplyText) || !isEn)
+            ? { ...getUserTtsOptions(user), voice: user.settings?.hebrew_voice || VOICES.HEBREW.Hila, isDynamic: true }
+            : { ...getUserTtsOptions(user), voice: user.settings?.english_voice || VOICES.ENGLISH.Jenny, isDynamic: true };
+        session.pendingTtsFile = await generateTTS(session.pendingReplyText, replyOpts);
+    }
+
     if (session.pendingTtsFile) {
         g.play(`${CONFIG.BASE_URL}/audio/${session.pendingTtsFile}`);
-    } else {
-        const isHeb = isHebrewText(session.pendingReplyText) || !isEn;
-        g.say({ voice: isHeb ? "Polly.Carmit" : "Polly.Joanna", language: isHeb ? "he-IL" : "en-US" }, session.pendingReplyText);
     }
 
     // Controls prompt

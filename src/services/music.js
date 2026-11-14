@@ -10,6 +10,57 @@ export const musicQueue = new Map();
 const streamUrlCache = new Map();
 const CACHE_TTL_MS = 60 * 60 * 1000; // 1 hour
 
+let resolvedYtDlpPath = "yt-dlp";
+
+export function getYtDlpBinary() {
+    const candidates = [
+        path.resolve("bin/yt-dlp"),
+        path.resolve("bin/yt-dlp.exe"),
+        resolvedYtDlpPath,
+        "yt-dlp"
+    ];
+    for (const c of candidates) {
+        if (c !== "yt-dlp" && fs.existsSync(c)) return c;
+    }
+    return resolvedYtDlpPath || "yt-dlp";
+}
+
+export async function ensureYtDlpBinary() {
+    if (process.platform !== "linux") return getYtDlpBinary();
+    const localBinDir = path.resolve("bin");
+    const localBinPath = path.resolve(localBinDir, "yt-dlp");
+    if (fs.existsSync(localBinPath)) {
+        resolvedYtDlpPath = localBinPath;
+        return localBinPath;
+    }
+
+    try {
+        const { execSync } = await import("child_process");
+        execSync("which yt-dlp", { stdio: "ignore" });
+        return "yt-dlp";
+    } catch (_) {}
+
+    try {
+        if (!fs.existsSync(localBinDir)) fs.mkdirSync(localBinDir, { recursive: true });
+        console.log("[Music] 📥 Downloading standalone yt-dlp binary for pure Node environment...");
+        const res = await fetch("https://github.com/yt-dlp/yt-dlp-nightly-builds/releases/latest/download/yt-dlp", {
+            headers: { "User-Agent": "Mozilla/5.0" },
+            redirect: "follow",
+            signal: AbortSignal.timeout(30000)
+        });
+        if (res.ok) {
+            const buf = Buffer.from(await res.arrayBuffer());
+            fs.writeFileSync(localBinPath, buf, { mode: 0o755 });
+            console.log(`[Music] ✅ yt-dlp binary ready at ${localBinPath} (${(buf.length / 1024 / 1024).toFixed(1)} MB)`);
+            resolvedYtDlpPath = localBinPath;
+            return localBinPath;
+        }
+    } catch (e) {
+        console.warn("[Music] ⚠️ Could not download yt-dlp binary:", e.message);
+    }
+    return "yt-dlp";
+}
+
 export function normalizeMusicQuery(raw) {
     if (!raw) return "";
     let q = raw.trim();
@@ -48,7 +99,7 @@ function extractStreamUrl(searchQuery, clientArgs = ["--extractor-args", "youtub
             searchArg
         ];
 
-        const child = spawn("yt-dlp", args);
+        const child = spawn(getYtDlpBinary(), args);
         let stdout = "";
         let stderr = "";
 
@@ -103,7 +154,7 @@ function downloadAudioToDisk(searchQuery, trackHash) {
             `ytsearch1:${searchQuery}`
         ];
 
-        const child = spawn("yt-dlp", args);
+        const child = spawn(getYtDlpBinary(), args);
         let stdout = "";
         let stderr = "";
 
@@ -152,7 +203,7 @@ export function extractSoundCloudStream(searchQuery) {
             `scsearch6:${searchQuery}`
         ];
 
-        const child = spawn("yt-dlp", args);
+        const child = spawn(getYtDlpBinary(), args);
         let stdout = "";
         let stderr = "";
 

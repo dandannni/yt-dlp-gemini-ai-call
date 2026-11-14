@@ -2,8 +2,9 @@ import { spawn } from "child_process";
 import path from "path";
 import fs from "fs";
 import crypto from "crypto";
-import { v4 as uuidv4 } from "uuid";
+const uuidv4 = () => crypto.randomUUID();
 import { CONFIG, isHebrewText } from "../config.js";
+import { synthesizeEdgeTTS } from "./edgeNodeTTS.js";
 
 export const VOICES = {
     HEBREW: {
@@ -30,7 +31,46 @@ export function getUserTtsOptions(user) {
 }
 
 /**
- * Generate speech file using Edge-TTS with persistent static prompt caching
+ * Secondary CLI fallback if edge-tts CLI happens to be present in environment
+ */
+function runEdgeTtsCli(text, voice, rate, outPath) {
+    return new Promise((resolve) => {
+        try {
+            const args = [`--text=${text}`, "--voice", voice, "--rate", rate, "--write-media", outPath];
+            const child = spawn("edge-tts", args);
+            let settled = false;
+            const timer = setTimeout(() => {
+                if (!settled) {
+                    settled = true;
+                    try { child.kill("SIGKILL"); } catch (_) {}
+                    resolve(false);
+                }
+            }, 8000);
+
+            child.on("close", (code) => {
+                clearTimeout(timer);
+                if (!settled) {
+                    settled = true;
+                    resolve(code === 0 && fs.existsSync(outPath) && fs.statSync(outPath).size > 200);
+                }
+            });
+
+            child.on("error", () => {
+                clearTimeout(timer);
+                if (!settled) {
+                    settled = true;
+                    resolve(false);
+                }
+            });
+        } catch (_) {
+            resolve(false);
+        }
+    });
+}
+
+/**
+ * Generate speech file using Pure Node.js Edge TTS with persistent static prompt caching
+ * NO Python, NO Docker, NO Twilio Programmable Voice required!
  */
 export async function generateTTS(text, options = {}) {
     const cleanText = (text || "")
@@ -53,36 +93,22 @@ export async function generateTTS(text, options = {}) {
     const rate = options.rate || "+0%";
     const isDynamic = options.isDynamic || false;
 
-    const runEdgeTts = (outPath) => new Promise((resolve) => {
-        const args = [`--text=${cleanText}`, "--voice", voice, "--rate", rate, "--write-media", outPath];
-        const child = spawn("edge-tts", args);
-        let settled = false;
-        const timer = setTimeout(() => {
-            if (!settled) {
-                settled = true;
-                try { child.kill("SIGKILL"); } catch (_) {}
-                console.warn(`[TTS] ⚠️ edge-tts timed out (10s) for voice ${voice}`);
-                resolve(false);
+    // Helper to synthesize using pure Node.js WebSocket engine first, CLI second
+    const renderToFile = async (outPath) => {
+        try {
+            const buf = await synthesizeEdgeTTS(cleanText, voice, rate);
+            if (buf && buf.length > 200) {
+                fs.writeFileSync(outPath, buf);
+                return true;
             }
-        }, 10000);
+        } catch (err) {
+            console.warn(`[TTS] ⚠️ Pure Node Edge TTS attempt failed (${voice}):`, err.message);
+        }
 
-        child.on("close", (code) => {
-            clearTimeout(timer);
-            if (!settled) {
-                settled = true;
-                resolve(code === 0 && fs.existsSync(outPath) && fs.statSync(outPath).size > 200);
-            }
-        });
-
-        child.on("error", (err) => {
-            clearTimeout(timer);
-            if (!settled) {
-                settled = true;
-                console.error("[TTS] ❌ edge-tts spawn error:", err.message);
-                resolve(false);
-            }
-        });
-    });
+        // Secondary fallback to CLI if available
+        const cliOk = await runEdgeTtsCli(cleanText, voice, rate, outPath);
+        return cliOk;
+    };
 
     // 1. Static Prompt Cache: Re-use pre-generated audio for identical text (0 ms response!)
     if (!isDynamic) {
@@ -94,8 +120,8 @@ export async function generateTTS(text, options = {}) {
             return cachedFilename;
         }
 
-        console.log(`[TTS] 🎙️ Pre-rendering prompt (${voice}): "${cleanText.slice(0, 50)}..."`);
-        const ok = await runEdgeTts(cachedPath);
+        console.log(`[TTS] 🎙️ Pure Node rendering static prompt (${voice}): "${cleanText.slice(0, 50)}..."`);
+        const ok = await renderToFile(cachedPath);
         if (ok) {
             console.log(`[TTS] ✅ Prompt cached permanently: ${cachedFilename}`);
             return cachedFilename;
@@ -109,8 +135,8 @@ export async function generateTTS(text, options = {}) {
     const filename = `tts_${id}.mp3`;
     const outputPath = path.resolve(CONFIG.DOWNLOAD_DIR, filename);
 
-    console.log(`[TTS] 🎙️ Generating speech (${voice}): "${cleanText.slice(0, 50)}..."`);
-    const ok = await runEdgeTts(outputPath);
+    console.log(`[TTS] 🎙️ Pure Node generating dynamic speech (${voice}): "${cleanText.slice(0, 50)}..."`);
+    const ok = await renderToFile(outputPath);
     if (ok) {
         // Auto-cleanup dynamic files after 6 minutes
         setTimeout(() => {
@@ -120,7 +146,7 @@ export async function generateTTS(text, options = {}) {
         }, 360000);
         return filename;
     }
-    console.warn(`[TTS] ⚠️ edge-tts failed for dynamic speech (${voice})`);
+    console.warn(`[TTS] ⚠️ Dynamic speech generation failed for voice ${voice}`);
     return null;
 }
 
@@ -166,15 +192,13 @@ function appendAudioItems(targetNode, renderedItems) {
     for (const item of renderedItems) {
         if (item.file) {
             targetNode.play(`${CONFIG.BASE_URL}/audio/${item.file}`);
-        } else {
-            const isHeb = isHebrewText(item.text);
-            targetNode.say({ voice: isHeb ? "Polly.Carmit" : "Polly.Joanna", language: isHeb ? "he-IL" : "en-US" }, item.text);
         }
     }
 }
 
 /**
  * Twilio Helper: Plays mixed-language audio segments cleanly with DTMF gathering
+ * STRICT ZERO PROGRAMMABLE VOICE: Always plays pre-rendered MP3s!
  */
 export async function gatherSegmentsOrSay(r, segments, actionUrl, numDigits = 1, timeout = 8, userOptions = {}) {
     const rendered = await renderSegmentedAudio(segments, userOptions);
@@ -191,6 +215,7 @@ export async function gatherSegmentsOrSay(r, segments, actionUrl, numDigits = 1,
 
 /**
  * Twilio Helper: Interruptible mixed-language audio segments
+ * STRICT ZERO PROGRAMMABLE VOICE: Always plays pre-rendered MP3s!
  */
 export async function playSegmentsInterruptible(r, segments, actionUrl, userOptions = {}) {
     const rendered = await renderSegmentedAudio(segments, userOptions);
@@ -207,9 +232,15 @@ export async function playSegmentsInterruptible(r, segments, actionUrl, userOpti
 
 /**
  * Twilio Helper: Plays audio/TTS with DTMF gathering to avoid nested Gather crashes
+ * STRICT ZERO PROGRAMMABLE VOICE: Always plays pre-rendered MP3s!
  */
 export async function gatherPlayOrSay(r, text, actionUrl, numDigits = 1, timeout = 5, userOptions = {}) {
-    const ttsFile = await generateTTS(text, { ...userOptions, isDynamic: false });
+    let ttsFile = await generateTTS(text, { ...userOptions, isDynamic: false });
+    // Retry once if first synthesis timed out
+    if (!ttsFile) {
+        ttsFile = await generateTTS(text, { ...userOptions, isDynamic: false });
+    }
+
     const g = r.gather({
         input: "dtmf",
         numDigits,
@@ -220,18 +251,20 @@ export async function gatherPlayOrSay(r, text, actionUrl, numDigits = 1, timeout
 
     if (ttsFile) {
         g.play(`${CONFIG.BASE_URL}/audio/${ttsFile}`);
-    } else {
-        const isHeb = isHebrewText(text);
-        g.say({ voice: isHeb ? "Polly.Carmit" : "Polly.Joanna", language: isHeb ? "he-IL" : "en-US" }, text);
     }
     return g;
 }
 
 /**
  * Twilio Helper: Plays audio/TTS immediately interruptible by DTMF digits
+ * STRICT ZERO PROGRAMMABLE VOICE: Always plays pre-rendered MP3s!
  */
 export async function playInterruptible(r, text, actionUrl, userOptions = {}) {
-    const ttsFile = await generateTTS(text, { ...userOptions, isDynamic: false });
+    let ttsFile = await generateTTS(text, { ...userOptions, isDynamic: false });
+    if (!ttsFile) {
+        ttsFile = await generateTTS(text, { ...userOptions, isDynamic: false });
+    }
+
     const g = r.gather({
         input: "dtmf",
         numDigits: 1,
@@ -242,23 +275,22 @@ export async function playInterruptible(r, text, actionUrl, userOptions = {}) {
 
     if (ttsFile) {
         g.play(`${CONFIG.BASE_URL}/audio/${ttsFile}`);
-    } else {
-        const isHeb = isHebrewText(text);
-        g.say({ voice: isHeb ? "Polly.Carmit" : "Polly.Joanna", language: isHeb ? "he-IL" : "en-US" }, text);
     }
     return g;
 }
 
 /**
- * Twilio Helper: Plays full audio confirmation then cleanly proceeds (No Gather timeout 0 crash)
+ * Twilio Helper: Plays full audio confirmation then cleanly proceeds
+ * STRICT ZERO PROGRAMMABLE VOICE: Always plays pre-rendered MP3s!
  */
 export async function playMessage(r, text, userOptions = {}) {
-    const ttsFile = await generateTTS(text, { ...userOptions, isDynamic: false });
+    let ttsFile = await generateTTS(text, { ...userOptions, isDynamic: false });
+    if (!ttsFile) {
+        ttsFile = await generateTTS(text, { ...userOptions, isDynamic: false });
+    }
+
     if (ttsFile) {
         r.play(`${CONFIG.BASE_URL}/audio/${ttsFile}`);
-    } else {
-        const isHeb = isHebrewText(text);
-        r.say({ voice: isHeb ? "Polly.Carmit" : "Polly.Joanna", language: isHeb ? "he-IL" : "en-US" }, text);
     }
 }
 
@@ -266,7 +298,7 @@ export async function playMessage(r, text, userOptions = {}) {
  * Pre-cache standard IVR prompts on startup so callers get instant 0ms responses
  */
 export async function warmupStaticPrompts() {
-    console.log("[TTS] ⚡ Warming up static prompt audio cache in background...");
+    console.log("[TTS] ⚡ Warming up static prompt audio cache with pure Node Edge TTS...");
     const englishPrompts = [
         "Welcome to Voice OS. Press 1 for AI Assistant, 2 for Music, 3 for Podcasts, 4 for News, 7 for Featured Albums, or 0 for Settings.",
         "Featured Albums. Press 1 for Dua Lipa, 2 for Taylor Swift, 3 for Valhalla Calling, 4 for Alan Walker, 5 for Spotify Top Hits, 6 for Imagine Dragons, 7 for Ariana Grande, 8 for EDM and Pop Anthems, Star for main menu.",

@@ -1,10 +1,18 @@
-import dotenv from "dotenv";
 import fs from "fs";
-dotenv.config();
+
+// Load .env natively in Node 20+ without requiring external package
+try {
+    if (typeof process.loadEnvFile === "function" && fs.existsSync(".env")) {
+        process.loadEnvFile();
+    } else {
+        const dotenv = await import("dotenv");
+        dotenv.default?.config?.() || dotenv.config?.();
+    }
+} catch (_) {}
 
 export const CONFIG = {
     PORT: process.env.PORT || 3000,
-    BASE_URL: (process.env.RENDER_EXTERNAL_URL || "https://yt-dlp-gemini-ai-call.onrender.com").replace(/\/$/, ""),
+    BASE_URL: (process.env.RENDER_EXTERNAL_URL || "https://gpt-phone-call.onrender.com").replace(/\/$/, ""),
     DOWNLOAD_DIR: process.env.DOWNLOAD_DIR || (process.platform === "win32" ? "tmp" : "/tmp"),
     TWILIO_ACCOUNT_SID: process.env.TWILIO_ACCOUNT_SID,
     TWILIO_AUTH_TOKEN: process.env.TWILIO_AUTH_TOKEN,

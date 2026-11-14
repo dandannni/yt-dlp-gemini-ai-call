@@ -9,6 +9,7 @@ import { CONFIG } from "./src/config.js";
 import { initDB, saveTrackToGridFS, ensureTrackCachedOnDisk } from "./src/db.js";
 import { warmupStaticPrompts } from "./src/services/tts.js";
 import { syncLatestPodcastEpisodes } from "./src/services/podcasts.js";
+import { ensureYtDlpBinary } from "./src/services/music.js";
 
 // Core Services
 import {
@@ -185,6 +186,7 @@ async function startServer() {
         console.log(`🌐 Base URL: ${CONFIG.BASE_URL}`);
         console.log(`====================================================`);
         warmupStaticPrompts().catch(() => {});
+        ensureYtDlpBinary().catch((err) => console.warn("[Startup] yt-dlp binary check:", err.message));
         setTimeout(() => {
             syncLatestPodcastEpisodes().catch((err) => console.error("[Startup] Podcast sync error:", err.message));
         }, 5000);
