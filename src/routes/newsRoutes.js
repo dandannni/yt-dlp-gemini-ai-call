@@ -10,6 +10,7 @@ import {
     getUserTtsOptions
 } from "../services/tts.js";
 import { getUser } from "../db.js";
+import { recordFailure } from "../services/logger.js";
 
 const router = express.Router();
 const VoiceResponse = twilio.twiml.VoiceResponse;
@@ -134,21 +135,21 @@ router.all("/action", async (req, res) => {
             if (details.length > 650) {
                 details = details.slice(0, 650).replace(/\s+\S*$/, "") + ".";
             }
-            console.log(`[News] 📖 [Call: ${req.body.CallSid}] Reading full news snippet for "${current.title}"`);
+            console.log(`[News] 📖 [Call: ${req.body.CallSid}] Reading full news snippet for "${current.title}" (HebrewVoice: ${ttsOpts.hebrew_voice})`);
 
             if (isEn) {
                 await playSegmentsInterruptible(
                     r,
                     [
-                        { text: "Reported by", voice: ttsOpts.english_voice },
-                        { text: `${current.creator}. ${details}`, voice: ttsOpts.hebrew_voice }
+                        { text: "Details.", voice: ttsOpts.english_voice },
+                        { text: `${current.creator ? current.creator + ". " : ""}${details}`, voice: ttsOpts.hebrew_voice }
                     ],
-                    `${CONFIG.BASE_URL}/news/read`,
+                    `${CONFIG.BASE_URL}/news/action`,
                     ttsOpts
                 );
             } else {
                 const detailText = `מאת ${current.creator}. ${details}`;
-                await playInterruptible(r, detailText, `${CONFIG.BASE_URL}/news/read`, {
+                await playInterruptible(r, detailText, `${CONFIG.BASE_URL}/news/action`, {
                     ...ttsOpts,
                     voice: ttsOpts.hebrew_voice
                 });
@@ -158,6 +159,7 @@ router.all("/action", async (req, res) => {
         }
     } catch (err) {
         console.error(`[News] ❌ /action error:`, err.message);
+        recordFailure("NEWS_ACTION", err.message, { callSid: req.body?.CallSid, path: req.originalUrl });
     }
 
     r.redirect(`${CONFIG.BASE_URL}/news/read`);

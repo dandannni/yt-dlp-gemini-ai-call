@@ -3,6 +3,8 @@ import path from "path";
 import fs from "fs";
 import crypto from "crypto";
 import { CONFIG } from "../config.js";
+import { findMatchingTrackInGridFS } from "../db.js";
+import { recordFailure } from "./logger.js";
 
 export const musicQueue = new Map();
 
@@ -269,15 +271,15 @@ export async function searchAndDownloadMusic(callSid, query, options = {}) {
         return;
     }
 
-    // Check pre-packaged local tracks
+    // Check pre-packaged local tracks & MongoDB GridFS pre-uploaded library
     const publicTracksDir = path.resolve("public/tracks");
     if (fs.existsSync(publicTracksDir)) {
         try {
             const files = fs.readdirSync(publicTracksDir);
-            const cleanLower = cleanQuery.toLowerCase();
-            const matchedFile = files.find(f => {
+            const tokens = cleanQuery.toLowerCase().replace(/[^a-z0-9\s]/g, " ").split(/\s+/).filter(t => t.length >= 2);
+            const matchedFile = tokens.length > 0 && files.find(f => {
                 const fLower = f.toLowerCase().replace(/_/g, " ").replace(".mp3", "");
-                return fLower.includes(cleanLower) || cleanLower.includes(fLower);
+                return tokens.every(tok => fLower.includes(tok));
             });
             if (matchedFile) {
                 console.log(`[Music] ⚡ [Call: ${callSid}] Matched local pre-downloaded track: "${matchedFile}"`);
@@ -289,6 +291,17 @@ export async function searchAndDownloadMusic(callSid, query, options = {}) {
                 return;
             }
         } catch (e) {}
+    }
+
+    const gridFsMatch = await findMatchingTrackInGridFS(cleanQuery);
+    if (gridFsMatch) {
+        console.log(`[Music] ⚡ [Call: ${callSid}] Matched MongoDB GridFS library track: "${gridFsMatch}"`);
+        musicQueue.set(callSid, {
+            status: "done",
+            url: `${CONFIG.BASE_URL}/audio/${gridFsMatch}`,
+            query: cleanQuery
+        });
+        return;
     }
 
     // 2. Check in-memory URL stream cache
@@ -371,6 +384,7 @@ export async function searchAndDownloadMusic(callSid, query, options = {}) {
         });
     } else {
         console.error(`[Music] ❌ [Call: ${callSid}] Could not resolve song: "${cleanQuery}"`);
+        recordFailure("MUSIC_SEARCH", `All 4 tiers failed to resolve song`, { callSid, detail: cleanQuery });
         musicQueue.set(callSid, { status: "error", query: cleanQuery });
     }
 }

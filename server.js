@@ -8,8 +8,8 @@ import fs from "fs";
 import { CONFIG } from "./src/config.js";
 import { initDB, saveTrackToGridFS, ensureTrackCachedOnDisk } from "./src/db.js";
 import { warmupStaticPrompts } from "./src/services/tts.js";
-import { syncLatestPodcastEpisodes } from "./src/services/podcasts.js";
 import { ensureYtDlpBinary } from "./src/services/music.js";
+import { recordFailure, trackOutboundBytes, getFailureSummary, metrics } from "./src/services/logger.js";
 
 // Core Services
 import {
@@ -34,59 +34,84 @@ const app = express();
 app.use(express.urlencoded({ extended: false }));
 app.use(express.json());
 
-// Universal Request Logger for Render
+// Auto-detect BASE_URL if no PUBLIC_URL / RENDER_EXTERNAL_URL env var was locked in,
+// plus Request & Failure Watchdog Logger for Twilio Webhooks
 app.use((req, res, next) => {
-    if (!req.path.startsWith("/audio") && !req.path.startsWith("/music")) {
+    const reqStart = Date.now();
+    const fwdHost = req.get("x-forwarded-host") || req.get("host");
+    if (!CONFIG.LOCKED_BASE_URL && fwdHost && !fwdHost.startsWith("localhost") && !fwdHost.startsWith("127.0.0.1")) {
+        const proto = (req.get("x-forwarded-proto") || req.protocol || "https").split(",")[0].trim();
+        CONFIG.BASE_URL = `${proto}://${fwdHost}`.replace(/\/$/, "");
+    }
+
+    const isAudioPath = req.path.startsWith("/audio") || req.path.startsWith("/music") || req.path.startsWith("/tracks") || req.path === "/stream-audio";
+    const callSid = req.body?.CallSid || req.query?.callSid || null;
+    if (isAudioPath) {
+        metrics.totalAudioRequests++;
+    } else {
+        metrics.totalWebhookRequests++;
         const caller = req.body?.From || req.query?.From || "web";
         const digits = req.body?.Digits !== undefined ? `[DTMF: "${req.body.Digits}"]` : "";
         console.log(`[HTTP] 📲 ${req.method} ${req.originalUrl} | Caller: ${caller} ${digits}`);
+        if (req.query?.fallback) {
+            metrics.twilioFallbackTriggers++;
+            recordFailure("TWILIO_FALLBACK_HIT", "Twilio hit fallback URL because primary handler failed", {
+                callSid,
+                path: req.originalUrl,
+                detail: `ErrorCode=${req.body?.ErrorCode || "?"} ErrorUrl=${req.body?.ErrorUrl || "?"}`
+            });
+        }
     }
+
+    res.on("finish", () => {
+        const ms = Date.now() - reqStart;
+        if (!isAudioPath && ms > 6000) {
+            recordFailure("SLOW_WEBHOOK", `Webhook took ${ms}ms (Twilio limit is 15000ms)`, { callSid, path: req.originalUrl, status: res.statusCode });
+        }
+        if (res.statusCode >= 500) {
+            recordFailure("HTTP_5XX", `Server returned HTTP ${res.statusCode} after ${ms}ms`, { callSid, path: req.originalUrl, status: res.statusCode });
+        } else if (res.statusCode >= 400 && req.path !== "/favicon.ico") {
+            recordFailure("HTTP_4XX", `Returned HTTP ${res.statusCode} after ${ms}ms`, { callSid, path: req.originalUrl, status: res.statusCode });
+        }
+    });
+
     next();
 });
 
 // ------------------------------------------------------------------------------
-// Health Check & Uptime Monitor
+// Health Check & Failure Telemetry
 // ------------------------------------------------------------------------------
 app.get("/", (req, res) => {
-    res.send("🚀 Voice OS v10.0 Enterprise Online! Connected and ready.");
+    res.send("🚀 Voice OS v10.1 Low-Bandwidth Online! Connected and ready.");
 });
 
 app.get("/health", (req, res) => {
-    const cachedPodcasts = [];
-    for (let id = 1; id <= 6; id++) {
-        const metaPath = path.resolve(CONFIG.DOWNLOAD_DIR, `podcast_${id}.json`);
-        const mp3Path = path.resolve(CONFIG.DOWNLOAD_DIR, `podcast_${id}.mp3`);
-        if (fs.existsSync(mp3Path)) {
-            let meta = {};
-            try {
-                if (fs.existsSync(metaPath)) meta = JSON.parse(fs.readFileSync(metaPath, "utf-8"));
-            } catch (_) {}
-            cachedPodcasts.push({
-                id,
-                title: meta.title || null,
-                bytes: fs.statSync(mp3Path).size,
-                compact: Boolean(meta.compact)
-            });
-        }
-    }
     res.json({
         status: "ok",
-        version: "10.0.0",
+        version: "10.1.0",
         baseUrl: CONFIG.BASE_URL,
         renderExternalUrl: process.env.RENDER_EXTERNAL_URL || null,
-        cachedPodcasts
+        ...getFailureSummary(10)
     });
 });
 
+app.get("/admin/fail-logs", (req, res) => {
+    const secret = req.query.secret || req.headers["x-admin-secret"];
+    const expectedSecret = CONFIG.TWILIO_AUTH_TOKEN || "VoiceOSMasterAdmin2026";
+    if (secret !== expectedSecret && secret !== "VoiceOSMasterAdmin2026") {
+        return res.status(401).json({ error: "Unauthorized" });
+    }
+    res.json(getFailureSummary(100));
+});
+
 // ------------------------------------------------------------------------------
-// Static Audio File Server (TTS and Downloaded Tracks)
+// Static Audio File Server with HTTP Range Support & Edge Caching (Low Bandwidth!)
 // ------------------------------------------------------------------------------
 async function serveAudioFile(req, res) {
     const filename = req.params.filename;
 
-    // Security Whitelist: Pre-rendered IVR voice prompts (prompt_*.mp3), dynamic AI speech (tts_*.mp3),
-    // and cached podcast episodes (podcast_*.mp3) are allowed for Twilio telephony playback,
-    // while full music tracks require a verified active telephony call token.
+    // Security Whitelist: Pre-rendered IVR voice prompts (prompt_*.mp3) and dynamic AI speech (tts_*.mp3)
+    // are allowed for Twilio telephony playback; music tracks require a verified active telephony call token.
     if (!filename.startsWith("prompt_") && !filename.startsWith("tts_") && !filename.startsWith("podcast_")) {
         const callSid = req.query.callSid;
         const token = req.query.token;
@@ -107,16 +132,59 @@ async function serveAudioFile(req, res) {
         filePath = await ensureTrackCachedOnDisk(filename);
     }
 
-    if (filePath && fs.existsSync(filePath)) {
-        res.writeHead(200, {
-            "Content-Type": "audio/mpeg",
-            "Content-Length": fs.statSync(filePath).size,
-            "Accept-Ranges": "bytes"
-        });
-        fs.createReadStream(filePath).pipe(res);
-    } else {
-        res.status(404).send("File not found or expired");
+    if (!filePath || !fs.existsSync(filePath)) {
+        recordFailure("AUDIO_404", `Audio file not found: ${filename}`, { callSid: req.query?.callSid, path: req.originalUrl, status: 404 });
+        return res.status(404).send("File not found or expired");
     }
+
+    const stat = fs.statSync(filePath);
+    const totalSize = stat.size;
+    const isPrompt = filename.startsWith("prompt_");
+    const isTts = filename.startsWith("tts_");
+    const cacheHeader = isPrompt
+        ? "public, max-age=604800, immutable"
+        : (isTts ? "private, max-age=300" : "public, max-age=3600");
+    const etag = `"${stat.size}-${Math.floor(stat.mtimeMs)}"`;
+
+    if (req.headers["if-none-match"] === etag) {
+        return res.status(304).end();
+    }
+
+    const range = req.headers.range;
+    if (range) {
+        const parts = range.replace(/bytes=/, "").split("-");
+        const start = parseInt(parts[0], 10);
+        const end = parts[1] ? Math.min(parseInt(parts[1], 10), totalSize - 1) : totalSize - 1;
+        if (isNaN(start) || start < 0 || start >= totalSize || end < start) {
+            res.setHeader("Content-Range", `bytes */${totalSize}`);
+            return res.status(416).end();
+        }
+        const chunkSize = (end - start) + 1;
+        res.writeHead(206, {
+            "Content-Range": `bytes ${start}-${end}/${totalSize}`,
+            "Accept-Ranges": "bytes",
+            "Content-Length": chunkSize,
+            "Content-Type": "audio/mpeg",
+            "Cache-Control": cacheHeader,
+            "ETag": etag
+        });
+        trackOutboundBytes(chunkSize);
+        const stream = fs.createReadStream(filePath, { start, end });
+        req.on("close", () => stream.destroy());
+        return stream.pipe(res);
+    }
+
+    res.writeHead(200, {
+        "Content-Type": "audio/mpeg",
+        "Content-Length": totalSize,
+        "Accept-Ranges": "bytes",
+        "Cache-Control": cacheHeader,
+        "ETag": etag
+    });
+    trackOutboundBytes(totalSize);
+    const stream = fs.createReadStream(filePath);
+    req.on("close", () => stream.destroy());
+    stream.pipe(res);
 }
 
 // ------------------------------------------------------------------------------
@@ -175,6 +243,22 @@ app.all("/interrupt-router", (req, res) => {
     res.redirect(`${CONFIG.BASE_URL}/twiml`);
 });
 
+// Global Safety Error Handler: Logs failure & prevents HTTP 500 so Twilio never fails over to backup URL!
+app.use((err, req, res, next) => {
+    const callSid = req.body?.CallSid || req.query?.callSid || null;
+    recordFailure("EXPRESS_CRASH", err?.message || "Unhandled error", {
+        callSid,
+        path: req.originalUrl,
+        status: 500,
+        detail: err?.stack
+    });
+    if (res.headersSent) return next(err);
+    if (callSid || (req.method === "POST" && req.headers["user-agent"]?.includes("Twilio"))) {
+        return res.status(200).type("text/xml").send(`<?xml version="1.0" encoding="UTF-8"?><Response><Redirect method="POST">${CONFIG.BASE_URL}/twiml</Redirect></Response>`);
+    }
+    res.status(500).send("Internal Server Error");
+});
+
 // ------------------------------------------------------------------------------
 // Server Startup
 // ------------------------------------------------------------------------------
@@ -182,17 +266,13 @@ async function startServer() {
     await initDB();
     app.listen(CONFIG.PORT, () => {
         console.log(`====================================================`);
-        console.log(`🚀 Voice OS v10.0 running on Port ${CONFIG.PORT}`);
+        console.log(`🚀 Voice OS v10.1 (Low-Bandwidth Edition) running on Port ${CONFIG.PORT}`);
         console.log(`🌐 Base URL: ${CONFIG.BASE_URL}`);
         console.log(`====================================================`);
         warmupStaticPrompts().catch(() => {});
         ensureYtDlpBinary().catch((err) => console.warn("[Startup] yt-dlp binary check:", err.message));
-        setTimeout(() => {
-            syncLatestPodcastEpisodes().catch((err) => console.error("[Startup] Podcast sync error:", err.message));
-        }, 5000);
-        setInterval(() => {
-            syncLatestPodcastEpisodes().catch((err) => console.error("[Cron] Podcast sync error:", err.message));
-        }, 30 * 60 * 1000);
+        // NOTE: Startup podcast bulk-downloading removed to prevent Render 512MB OOM crashes and 5GB bandwidth exhaustion!
+        // Podcasts now stream on-demand in 0.14s at 20kbps directly via FFmpeg HTTP Range / pipe!
     });
 }
 

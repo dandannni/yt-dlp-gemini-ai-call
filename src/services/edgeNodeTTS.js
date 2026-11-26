@@ -104,7 +104,8 @@ export async function synthesizeEdgeTTS(text, voice = "en-US-JennyNeural", rate 
                                 }
                             });
 
-                        const ssml = `<speak version="1.0" xmlns="http://www.w3.org/2001/10/synthesis" xml:lang="en-US"><voice name="${voice}"><prosody pitch="+0Hz" rate="${rate}" volume="+0%">${escapeXML(cleanText)}</prosody></voice></speak>`;
+                        const ssmlLang = /^[a-z]{2}-[A-Z]{2}/i.test(voice) ? voice.slice(0, 5) : "en-US";
+                        const ssml = `<speak version="1.0" xmlns="http://www.w3.org/2001/10/synthesis" xml:lang="${ssmlLang}"><voice name="${voice}"><prosody pitch="+0Hz" rate="${rate}" volume="+0%">${escapeXML(cleanText)}</prosody></voice></speak>`;
                         const ssmlMessage = `X-RequestId:${requestId}\r\nContent-Type:application/ssml+xml\r\nX-Timestamp:${timestamp}\r\nPath:ssml\r\n\r\n${ssml}`;
 
                         const audioChunks = [];

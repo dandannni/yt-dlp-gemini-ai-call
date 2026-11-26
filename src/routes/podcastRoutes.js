@@ -1,6 +1,6 @@
 import express from "express";
 import twilio from "twilio";
-import { CONFIG } from "../config.js";
+import { CONFIG, isHebrewText } from "../config.js";
 import {
     PODCAST_CATALOG,
     getPodcastEpisodes,
@@ -11,10 +11,12 @@ import {
     gatherPlayOrSay,
     gatherSegmentsOrSay,
     playInterruptible,
+    playSegmentsInterruptible,
     getUserTtsOptions
 } from "../services/tts.js";
 import { getPlayerSession } from "../services/player.js";
 import { getUser } from "../db.js";
+import { recordFailure } from "../services/logger.js";
 
 const router = express.Router();
 const VoiceResponse = twilio.twiml.VoiceResponse;
@@ -55,6 +57,7 @@ router.all("/menu", async (req, res) => {
         );
     } catch (err) {
         console.error(`[Podcast] ❌ /menu error:`, err.message);
+        recordFailure("PODCAST_MENU", err.message, { callSid: req.body?.CallSid, path: req.originalUrl });
     }
 
     r.redirect(`${CONFIG.BASE_URL}/twiml`);
@@ -95,6 +98,7 @@ router.all("/select", async (req, res) => {
 
         if (!episodes || episodes.length === 0) {
             console.warn(`[Podcast] ⚠️ [Call: ${req.body.CallSid}] No episodes found for "${selected.titleEn}"`);
+            recordFailure("PODCAST_EMPTY", `No episodes returned for ${selected.titleEn}`, { callSid: req.body?.CallSid, path: req.originalUrl });
             const noEpMsg = isEn ? "No episodes found at this time." : "לא נמצאו פרקים כרגע.";
             await playInterruptible(r, noEpMsg, `${CONFIG.BASE_URL}/podcasts/menu`, ttsOpts);
             r.redirect(`${CONFIG.BASE_URL}/podcasts/menu`);
@@ -108,6 +112,7 @@ router.all("/select", async (req, res) => {
         return res.type("text/xml").send(r.toString());
     } catch (err) {
         console.error(`[Podcast] ❌ /select error:`, err.message);
+        recordFailure("PODCAST_SELECT", err.message, { callSid: req.body?.CallSid, path: req.originalUrl });
         r.redirect(`${CONFIG.BASE_URL}/podcasts/menu`);
         return res.type("text/xml").send(r.toString());
     }
@@ -140,16 +145,18 @@ router.all("/browse", async (req, res) => {
         }
 
         const epNum = session.epIndex + 1;
+        const epTitle = currentEp.title || `Episode ${epNum}`;
+        const forceHebrewTitle = isHebrewText(epTitle) || session.podcastId <= 5;
         const segments = isEn
             ? [
                 { text: `Episode ${epNum}.`, voice: ttsOpts.english_voice },
-                { text: currentEp.title },
-                { text: "Press 5 to play, 6 for next episode, 4 for previous episode, 8 for details, Star for menu.", voice: ttsOpts.english_voice }
+                { text: epTitle, voice: forceHebrewTitle ? ttsOpts.hebrew_voice : ttsOpts.english_voice },
+                { text: "Press 5 to play, 6 for next episode, 4 for previous episode, 8 for more details, Star for menu.", voice: ttsOpts.english_voice }
             ]
             : [
                 { text: `פרק ${epNum}.`, voice: ttsOpts.hebrew_voice },
-                { text: currentEp.title },
-                { text: "לחץ 5 להאזנה, 6 לפרק הבא, 4 לקודם, 8 לפרטים, כוכבית לתפריט.", voice: ttsOpts.hebrew_voice }
+                { text: epTitle, voice: forceHebrewTitle ? ttsOpts.hebrew_voice : ttsOpts.english_voice },
+                { text: "לחץ 5 להאזנה, 6 לפרק הבא, 4 לקודם, 8 לפרטים נוספים, כוכבית לתפריט.", voice: ttsOpts.hebrew_voice }
             ];
 
         await gatherSegmentsOrSay(
@@ -162,6 +169,7 @@ router.all("/browse", async (req, res) => {
         );
     } catch (err) {
         console.error(`[Podcast] ❌ /browse error:`, err.message);
+        recordFailure("PODCAST_BROWSE", err.message, { callSid: req.body?.CallSid, path: req.originalUrl });
     }
 
     r.redirect(`${CONFIG.BASE_URL}/podcasts/menu`);
@@ -223,11 +231,28 @@ router.all("/action", async (req, res) => {
         }
 
         if (key === "8") {
-            const details = currentEp.description || currentEp.title;
+            const rawDetails = currentEp.description || currentEp.title || "";
             const noDetails = isEn ? "No additional details available." : "אין פרטים נוספים לפרק זה.";
-            const spokenDetails = details || noDetails;
-            console.log(`[Podcast] 📖 [Call: ${req.body.CallSid}] Reading episode details for "${currentEp.title}"`);
-            await playInterruptible(r, spokenDetails, `${CONFIG.BASE_URL}/podcasts/browse`, ttsOpts);
+            const spokenDetails = rawDetails.trim() || noDetails;
+            const useHebrewVoice = isHebrewText(spokenDetails) || (spokenDetails === rawDetails.trim() && session.podcastId <= 5);
+            console.log(`[Podcast] 📖 [Call: ${req.body.CallSid}] Reading episode details for "${currentEp.title}" (HebrewVoice=${useHebrewVoice})`);
+
+            if (isEn && useHebrewVoice) {
+                await playSegmentsInterruptible(
+                    r,
+                    [
+                        { text: "Episode details.", voice: ttsOpts.english_voice },
+                        { text: spokenDetails, voice: ttsOpts.hebrew_voice }
+                    ],
+                    `${CONFIG.BASE_URL}/podcasts/action`,
+                    ttsOpts
+                );
+            } else {
+                await playInterruptible(r, spokenDetails, `${CONFIG.BASE_URL}/podcasts/action`, {
+                    ...ttsOpts,
+                    voice: useHebrewVoice ? ttsOpts.hebrew_voice : ttsOpts.english_voice
+                });
+            }
             r.redirect(`${CONFIG.BASE_URL}/podcasts/browse`);
             return res.type("text/xml").send(r.toString());
         }
@@ -245,6 +270,7 @@ router.all("/action", async (req, res) => {
         }
     } catch (err) {
         console.error(`[Podcast] ❌ /action error:`, err.message);
+        recordFailure("PODCAST_ACTION", err.message, { callSid: req.body?.CallSid, path: req.originalUrl });
     }
 
     r.redirect(`${CONFIG.BASE_URL}/podcasts/browse`);

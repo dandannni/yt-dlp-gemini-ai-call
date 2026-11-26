@@ -1,9 +1,7 @@
-import { spawn } from "child_process";
-import { Readable } from "stream";
 import path from "path";
 import fs from "fs";
 import { CONFIG } from "../config.js";
-import { generateTTS, VOICES } from "./tts.js";
+import { recordFailure } from "./logger.js";
 
 let parser = null;
 try {
@@ -79,6 +77,7 @@ export function cleanPodcastTitle(raw) {
         .replace(/\[[^\]]*\]/g, "") // strip [עושים היסטוריה] etc
         .replace(/\(ש\.ח\.?\)/g, "") // strip (ש.ח.)
         .replace(/\|/g, " - ")
+        .replace(/[*`#_~]+/g, "")
         .replace(/\s+/g, " ")
         .trim();
     if (t.length > 90) t = t.slice(0, 87).replace(/\s+\S*$/, "") + "...";
@@ -185,8 +184,9 @@ export async function resolveDirectAudioUrl(url) {
             clearTimeout(timer);
             resolvedUrlCache.set(url, { finalUrl, timestamp: Date.now() });
             return finalUrl;
-        } catch (_) {
+        } catch (err) {
             clearTimeout(timer);
+            recordFailure("PODCAST_REDIRECT", `Failed resolving audio redirect`, { detail: `${url.slice(0, 80)} -> ${err.message}` });
             return url;
         } finally {
             inFlightResolutions.delete(url);
@@ -297,148 +297,18 @@ export async function getPodcastEpisodes(podcastId) {
             console.warn(`[Podcast] Returning stale feed cache for ${podcast.titleEn}`);
             return cached.episodes;
         }
+        recordFailure("PODCAST_RSS", `Returned 0 episodes for ${podcast.titleEn}`, { detail: feedUrl });
         return [];
     } catch (err) {
         console.error(`Failed to fetch podcast ${podcast.title}:`, err.message);
+        recordFailure("PODCAST_RSS", `Failed fetching RSS for ${podcast.titleEn}`, { detail: err.message });
         return cached?.episodes || [];
     }
 }
 
 /**
- * Downloads & compactly transcodes a podcast episode into clean 16kHz mono telephone MP3
- * (strips cover art and shrinks 140MB files to ~18MB so Render free tier never OOMs).
- */
-async function downloadPodcastEpisode(url, outputPath) {
-    const tempPath = `${outputPath}.tmp`;
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 120000); // 120s max
-
-    try {
-        const directUrl = await resolveDirectAudioUrl(url);
-        const res = await fetch(directUrl, {
-            headers: {
-                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-                "Accept": "*/*"
-            },
-            redirect: "follow",
-            signal: controller.signal
-        });
-
-        if (!res.ok) {
-            throw new Error(`HTTP ${res.status} ${res.statusText}`);
-        }
-
-        await new Promise((resolve, reject) => {
-            const ff = spawn("ffmpeg", [
-                "-y",
-                "-probesize", "65536",
-                "-analyzeduration", "1000000",
-                "-i", "pipe:0",
-                "-vn",
-                "-map", "0:a:0",
-                "-c:a", "libmp3lame",
-                "-b:a", "32k",
-                "-ac", "1",
-                "-ar", "16000",
-                "-f", "mp3",
-                tempPath
-            ]);
-
-            ff.stdin.on("error", () => {});
-            ff.stderr.on("data", () => {});
-
-            const nodeStream = Readable.fromWeb(res.body);
-            nodeStream.on("error", (err) => {
-                try { ff.kill("SIGKILL"); } catch (_) {}
-                reject(err);
-            });
-            nodeStream.pipe(ff.stdin);
-
-            ff.on("error", reject);
-            ff.on("close", (code) => {
-                if (code === 0 && fs.existsSync(tempPath) && fs.statSync(tempPath).size > 50000) {
-                    resolve();
-                } else {
-                    reject(new Error(`FFmpeg podcast transcode failed (code ${code})`));
-                }
-            });
-        });
-
-        clearTimeout(timeout);
-
-        if (fs.existsSync(outputPath)) {
-            try { fs.unlinkSync(outputPath); } catch (_) {}
-        }
-        fs.renameSync(tempPath, outputPath);
-        return true;
-    } catch (err) {
-        clearTimeout(timeout);
-        try { controller.abort(); } catch (_) {}
-        try { if (fs.existsSync(tempPath)) fs.unlinkSync(tempPath); } catch (_) {}
-        throw err;
-    }
-}
-
-let isSyncRunning = false;
-
-/**
- * Background Service: Sequentially caches the compact latest episode of each podcast to disk.
- * Sequential execution + 32kbps telephone transcoding avoids Render 512MB OOM crashes.
+ * Lightweight optional feed metadata sync (no heavy MP3 downloads so Render stays under 5GB limit).
  */
 export async function syncLatestPodcastEpisodes() {
-    if (isSyncRunning) return;
-    isSyncRunning = true;
-    console.log("[Podcast Sync] 🔄 Checking and syncing latest podcast episodes to compact disk cache...");
-
-    try {
-        for (const podcast of PODCAST_CATALOG) {
-            try {
-                const episodes = await getPodcastEpisodes(podcast.id);
-                if (!episodes || episodes.length === 0) continue;
-
-                const latestEp = episodes[0];
-                const metaFilename = `podcast_${podcast.id}.json`;
-                const audioFilename = `podcast_${podcast.id}.mp3`;
-                const metaPath = path.resolve(CONFIG.DOWNLOAD_DIR, metaFilename);
-                const audioPath = path.resolve(CONFIG.DOWNLOAD_DIR, audioFilename);
-
-                let needDownload = true;
-                if (fs.existsSync(metaPath) && fs.existsSync(audioPath) && fs.statSync(audioPath).size > 50000) {
-                    try {
-                        const meta = JSON.parse(fs.readFileSync(metaPath, "utf-8"));
-                        if (meta.url === latestEp.audioUrl && meta.title === latestEp.title && meta.compact === true) {
-                            needDownload = false;
-                        }
-                    } catch (_) {}
-                }
-
-                if (needDownload) {
-                    console.log(`[Podcast Sync] 📥 Downloading & optimizing latest episode for ${podcast.titleEn} ("${latestEp.title}")...`);
-                    await downloadPodcastEpisode(latestEp.audioUrl, audioPath);
-                    fs.writeFileSync(metaPath, JSON.stringify({
-                        id: podcast.id,
-                        title: latestEp.title,
-                        titleEn: podcast.titleEn,
-                        url: latestEp.audioUrl,
-                        pubDate: latestEp.pubDate,
-                        compact: true,
-                        updated: Date.now()
-                    }, null, 2));
-                    console.log(`[Podcast Sync] ✅ Cached ${podcast.titleEn} (${(fs.statSync(audioPath).size / 1024 / 1024).toFixed(1)} MB)`);
-                }
-
-                // Pre-warm static TTS announcement prompts for this latest episode in both modes
-                const enPrompt = `Episode 1. Press 5 to play, 6 for next episode, 4 for previous episode, 8 for details, Star for menu.`;
-                const hePrompt = `פרק 1. לחץ 5 להאזנה, 6 לפרק הבא, 4 לקודם, 8 לפרטים, כוכבית לתפריט.`;
-                generateTTS(latestEp.title, { isDynamic: false, hebrew_voice: VOICES.HEBREW.Hila, english_voice: VOICES.ENGLISH.Jenny }).catch(() => {});
-                generateTTS(enPrompt, { isDynamic: false, voice: VOICES.ENGLISH.Jenny }).catch(() => {});
-                generateTTS(hePrompt, { isDynamic: false, voice: VOICES.HEBREW.Hila }).catch(() => {});
-            } catch (err) {
-                console.error(`[Podcast Sync] ❌ Failed syncing ${podcast.titleEn}:`, err.message);
-            }
-        }
-        console.log("[Podcast Sync] ✨ Podcast episode sync completed.");
-    } finally {
-        isSyncRunning = false;
-    }
+    console.log("[Podcast Sync] ℹ️ Lightweight on-demand streaming active (0MB startup MP3 pre-download).");
 }

@@ -5,6 +5,7 @@ import crypto from "crypto";
 const uuidv4 = () => crypto.randomUUID();
 import { CONFIG, isHebrewText } from "../config.js";
 import { synthesizeEdgeTTS } from "./edgeNodeTTS.js";
+import { recordFailure } from "./logger.js";
 
 export const VOICES = {
     HEBREW: {
@@ -74,7 +75,8 @@ function runEdgeTtsCli(text, voice, rate, outPath) {
  */
 export async function generateTTS(text, options = {}) {
     const cleanText = (text || "")
-        .replace(/["'\n\r*]/g, " ")
+        .replace(/["'\n\r*`#_]/g, " ")
+        .replace(/[\u0000-\u001F\u007F]/g, " ")
         .replace(/\s+/g, " ")
         .trim();
     if (!cleanText) return null;
@@ -127,6 +129,7 @@ export async function generateTTS(text, options = {}) {
             return cachedFilename;
         }
         console.warn(`[TTS] ⚠️ Failed caching prompt for voice ${voice}`);
+        recordFailure("TTS_SYNTH", `Failed static prompt synthesis (${voice})`, { detail: cleanText.slice(0, 80) });
         return null;
     }
 
@@ -147,6 +150,7 @@ export async function generateTTS(text, options = {}) {
         return filename;
     }
     console.warn(`[TTS] ⚠️ Dynamic speech generation failed for voice ${voice}`);
+    recordFailure("TTS_SYNTH", `Failed dynamic TTS synthesis (${voice})`, { detail: cleanText.slice(0, 80) });
     return null;
 }
 
@@ -188,17 +192,24 @@ async function renderSegmentedAudio(segments, userOptions = {}) {
     }));
 }
 
+function sayFallback(node, text) {
+    const isHeb = isHebrewText(text);
+    recordFailure("TTS_POLLY_FALLBACK", `Used emergency <Say> fallback`, { detail: (text || "").slice(0, 80) });
+    node.say({ voice: isHeb ? "Polly.Carmit" : "Polly.Joanna", language: isHeb ? "he-IL" : "en-US" }, text);
+}
+
 function appendAudioItems(targetNode, renderedItems) {
     for (const item of renderedItems) {
         if (item.file) {
             targetNode.play(`${CONFIG.BASE_URL}/audio/${item.file}`);
+        } else if (item.text) {
+            sayFallback(targetNode, item.text);
         }
     }
 }
 
 /**
  * Twilio Helper: Plays mixed-language audio segments cleanly with DTMF gathering
- * STRICT ZERO PROGRAMMABLE VOICE: Always plays pre-rendered MP3s!
  */
 export async function gatherSegmentsOrSay(r, segments, actionUrl, numDigits = 1, timeout = 8, userOptions = {}) {
     const rendered = await renderSegmentedAudio(segments, userOptions);
@@ -215,7 +226,6 @@ export async function gatherSegmentsOrSay(r, segments, actionUrl, numDigits = 1,
 
 /**
  * Twilio Helper: Interruptible mixed-language audio segments
- * STRICT ZERO PROGRAMMABLE VOICE: Always plays pre-rendered MP3s!
  */
 export async function playSegmentsInterruptible(r, segments, actionUrl, userOptions = {}) {
     const rendered = await renderSegmentedAudio(segments, userOptions);
@@ -232,11 +242,9 @@ export async function playSegmentsInterruptible(r, segments, actionUrl, userOpti
 
 /**
  * Twilio Helper: Plays audio/TTS with DTMF gathering to avoid nested Gather crashes
- * STRICT ZERO PROGRAMMABLE VOICE: Always plays pre-rendered MP3s!
  */
 export async function gatherPlayOrSay(r, text, actionUrl, numDigits = 1, timeout = 5, userOptions = {}) {
     let ttsFile = await generateTTS(text, { ...userOptions, isDynamic: false });
-    // Retry once if first synthesis timed out
     if (!ttsFile) {
         ttsFile = await generateTTS(text, { ...userOptions, isDynamic: false });
     }
@@ -251,13 +259,14 @@ export async function gatherPlayOrSay(r, text, actionUrl, numDigits = 1, timeout
 
     if (ttsFile) {
         g.play(`${CONFIG.BASE_URL}/audio/${ttsFile}`);
+    } else if (text) {
+        sayFallback(g, text);
     }
     return g;
 }
 
 /**
  * Twilio Helper: Plays audio/TTS immediately interruptible by DTMF digits
- * STRICT ZERO PROGRAMMABLE VOICE: Always plays pre-rendered MP3s!
  */
 export async function playInterruptible(r, text, actionUrl, userOptions = {}) {
     let ttsFile = await generateTTS(text, { ...userOptions, isDynamic: false });
@@ -275,13 +284,14 @@ export async function playInterruptible(r, text, actionUrl, userOptions = {}) {
 
     if (ttsFile) {
         g.play(`${CONFIG.BASE_URL}/audio/${ttsFile}`);
+    } else if (text) {
+        sayFallback(g, text);
     }
     return g;
 }
 
 /**
  * Twilio Helper: Plays full audio confirmation then cleanly proceeds
- * STRICT ZERO PROGRAMMABLE VOICE: Always plays pre-rendered MP3s!
  */
 export async function playMessage(r, text, userOptions = {}) {
     let ttsFile = await generateTTS(text, { ...userOptions, isDynamic: false });
@@ -291,6 +301,8 @@ export async function playMessage(r, text, userOptions = {}) {
 
     if (ttsFile) {
         r.play(`${CONFIG.BASE_URL}/audio/${ttsFile}`);
+    } else if (text) {
+        sayFallback(r, text);
     }
 }
 
@@ -304,6 +316,7 @@ export async function warmupStaticPrompts() {
         "Featured Albums. Press 1 for Dua Lipa, 2 for Taylor Swift, 3 for Valhalla Calling, 4 for Alan Walker, 5 for Spotify Top Hits, 6 for Imagine Dragons, 7 for Ariana Grande, 8 for EDM and Pop Anthems, Star for main menu.",
         "Music Menu. Press 1 to search for a song, 2 for history, 3 for saved songs, 4 for playlists, 5 for search settings, Star for main menu.",
         "AI Assistant. Press 1 for a new chat, 2 to continue recent chat, 3 for saved chats, 4 for settings, Star for main menu.",
+        "Settings: Press 1 for English voice, 2 for AI model, 3 for persona style, 4 for speech speed, 5 to change language, 6 for Hebrew voice, Star to return.",
         "Podcasts. Press 1 for Osim Historia, 2 for Bizman Sheavadtem, 3 for Ehad Bayom, 4 for Osim Technologia, 5 for Hateshuva, 6 for Waveform MKBHD, Star for main menu.",
         "Say the song name or artist after the beep, then press pound.",
         "Speak after the tone, then press pound when finished.",
@@ -324,6 +337,7 @@ export async function warmupStaticPrompts() {
         "אלבומים ולהיטים מובילים: 1 לדואה ליפה, 2 לטיילור סוויפט, 3 לואלהאלה קולינג, 4 לאלן ווקר, 5 ללהיטי ספוטיפיי, 6 לאימג'ין דראגונס, 7 לאריאנה גרנדה, 8 ללהיטי דאנס ופופ, כוכבית לתפריט הראשי.",
         "מוזיקה: 1 לחיפוש שיר, 2 להיסטוריה, 3 לשירים שמורים, 4 לפלייליסטים, 5 להגדרות, כוכבית לתפריט הראשי.",
         "שיחה עם בינה מלאכותית: 1 לשיחה חדשה, 2 להמשך שיחה מהיסטוריה, 3 לשיחות שמורות, 4 להגדרות, כוכבית לתפריט הראשי.",
+        "הגדרות: 1 לקול בעברית, 2 לבחירת מודל בינה מלאכותית, 3 לסגנון שיחה, 4 לקצב דיבור, 5 להחלפת שפה, 6 לקול באנגלית, כוכבית לחזרה.",
         "פודקאסטים: 1 לעושים היסטוריה, 2 לבזמן שעבדתם, 3 לאחד ביום, 4 לעושים טכנולוגיה, 5 לתשובה, 6 לפודקאסט וייבפורם של מרקז בראונלי, כוכבית לתפריט הראשי.",
         "אמור את שם השיר או האמן לאחר הצפצוף, ולחץ על סולמית.",
         "דבר לאחר הצפצוף, ולסיום לחץ על סולמית.",

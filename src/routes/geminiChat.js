@@ -4,10 +4,12 @@ import { CONFIG, isHebrewText } from "../config.js";
 import {
     gatherPlayOrSay,
     playInterruptible,
+    playSegmentsInterruptible,
     generateTTS,
     getUserTtsOptions,
     VOICES
 } from "../services/tts.js";
+import { recordFailure } from "../services/logger.js";
 import {
     transcribeAudio,
     analyzeAudioIntent,
@@ -251,6 +253,7 @@ async function runChatTurnAsync(callSid, caller, recordingUrl, initialQueryText,
 
         if (!queryText) {
             console.warn(`[Chat] ⚠️ [Call: ${callSid}] Could not transcribe user speech.`);
+            recordFailure("CHAT_ASR", "Could not transcribe Twilio recording", { callSid, path: "/chat/process-speech" });
             chatQueue.set(callSid, { status: "no_speech", startTime: Date.now() });
             return;
         }
@@ -274,6 +277,7 @@ async function runChatTurnAsync(callSid, caller, recordingUrl, initialQueryText,
         chatQueue.set(callSid, { status: "done", startTime: Date.now() });
     } catch (err) {
         console.error(`[Chat] ❌ Async chat error:`, err.message);
+        recordFailure("CHAT_GEMINI", err.message, { callSid, path: "/chat/process-speech" });
         chatQueue.set(callSid, { status: "error", startTime: Date.now() });
     }
 }
@@ -630,8 +634,8 @@ router.all("/settings", async (req, res) => {
     console.log(`[Settings] ⚙️ [Call: ${req.body.CallSid}] Opening Settings Menu`);
 
     const prompt = isEn
-        ? "Settings: Press 1 for voice, 2 for AI model, 3 for persona style, 4 for speech speed, 5 to change language, Star to return."
-        : "הגדרות: 1 לבחירת קול, 2 לבחירת מודל בינה מלאכותית, 3 לסגנון שיחה, 4 לקצב דיבור, 5 להחלפת שפה, כוכבית לחזרה.";
+        ? "Settings: Press 1 for English voice, 2 for AI model, 3 for persona style, 4 for speech speed, 5 to change language, 6 for Hebrew voice, Star to return."
+        : "הגדרות: 1 לקול בעברית, 2 לבחירת מודל בינה מלאכותית, 3 לסגנון שיחה, 4 לקצב דיבור, 5 להחלפת שפה, 6 לקול באנגלית, כוכבית לחזרה.";
 
     await gatherPlayOrSay(
         r,
@@ -647,6 +651,47 @@ router.all("/settings", async (req, res) => {
 });
 
 /**
+ * Shared helper for toggling English or Hebrew voice cleanly in Settings
+ */
+async function handleVoiceToggle(caller, user, isEn, targetLang, r) {
+    const ttsOpts = getUserTtsOptions(user);
+    if (targetLang === "en") {
+        const current = user.settings?.english_voice || VOICES.ENGLISH.Jenny;
+        const next = current === VOICES.ENGLISH.Jenny ? VOICES.ENGLISH.Christopher : VOICES.ENGLISH.Jenny;
+        await updateUserSettings(caller, { english_voice: next });
+        const label = next === VOICES.ENGLISH.Jenny ? "Jenny" : "Christopher";
+        console.log(`[Settings] English voice changed to ${label}`);
+        if (isEn) {
+            await playInterruptible(r, `English voice set to ${label}.`, `${CONFIG.BASE_URL}/chat/settings`, { ...ttsOpts, voice: next });
+        } else {
+            await playSegmentsInterruptible(
+                r,
+                [{ text: "הקול באנגלית הוגדר ל", voice: ttsOpts.hebrew_voice }, { text: label, voice: next }],
+                `${CONFIG.BASE_URL}/chat/settings`,
+                ttsOpts
+            );
+        }
+        return;
+    }
+
+    const current = user.settings?.hebrew_voice || VOICES.HEBREW.Hila;
+    const next = current === VOICES.HEBREW.Hila ? VOICES.HEBREW.Avri : VOICES.HEBREW.Hila;
+    await updateUserSettings(caller, { hebrew_voice: next });
+    const labelHe = next === VOICES.HEBREW.Hila ? "הילה" : "אברי";
+    console.log(`[Settings] Hebrew voice changed to ${labelHe}`);
+    if (isEn) {
+        await playSegmentsInterruptible(
+            r,
+            [{ text: "Hebrew voice set to", voice: ttsOpts.english_voice }, { text: labelHe, voice: next }],
+            `${CONFIG.BASE_URL}/chat/settings`,
+            ttsOpts
+        );
+    } else {
+        await playInterruptible(r, `הקול בעברית הוגדר לקול של ${labelHe}.`, `${CONFIG.BASE_URL}/chat/settings`, { ...ttsOpts, voice: next });
+    }
+}
+
+/**
  * Settings Action Router
  */
 router.all("/settings-action", async (req, res) => {
@@ -659,22 +704,14 @@ router.all("/settings-action", async (req, res) => {
     console.log(`[Settings] 🔘 [Call: ${req.body.CallSid}] Settings key: "${key}"`);
 
     if (key === "1") {
-        // Voice toggle
-        if (isEn) {
-            const currentVoice = user.settings?.english_voice || VOICES.ENGLISH.Jenny;
-            const newVoice = currentVoice === VOICES.ENGLISH.Jenny ? VOICES.ENGLISH.Christopher : VOICES.ENGLISH.Jenny;
-            await updateUserSettings(caller, { english_voice: newVoice });
-            const name = newVoice === VOICES.ENGLISH.Jenny ? "Jenny" : "Christopher";
-            console.log(`[Settings] Voice changed to ${name}`);
-            await playInterruptible(r, `Voice set to ${name}.`, `${CONFIG.BASE_URL}/chat/settings`, { voice: newVoice });
-        } else {
-            const currentVoice = user.settings?.hebrew_voice || VOICES.HEBREW.Hila;
-            const newVoice = currentVoice === VOICES.HEBREW.Hila ? VOICES.HEBREW.Avri : VOICES.HEBREW.Hila;
-            await updateUserSettings(caller, { hebrew_voice: newVoice });
-            const name = newVoice === VOICES.HEBREW.Hila ? "הילה" : "אברי";
-            console.log(`[Settings] Voice changed to ${name}`);
-            await playInterruptible(r, `הקול הוגדר לקול של ${name}.`, `${CONFIG.BASE_URL}/chat/settings`, { voice: newVoice });
-        }
+        await handleVoiceToggle(caller, user, isEn, isEn ? "en" : "he", r);
+        r.redirect(`${CONFIG.BASE_URL}/chat/settings`);
+        return res.type("text/xml").send(r.toString());
+    }
+
+    if (key === "6") {
+        // Configure secondary voice (Hebrew voice when main menu is English, English voice when Hebrew)
+        await handleVoiceToggle(caller, user, isEn, isEn ? "he" : "en", r);
         r.redirect(`${CONFIG.BASE_URL}/chat/settings`);
         return res.type("text/xml").send(r.toString());
     }

@@ -331,3 +331,32 @@ export async function ensureTrackCachedOnDisk(filename) {
     console.log(`[DB] ⚡ Track cached to disk: ${diskPath} (${fs.statSync(diskPath).size} bytes)`);
     return diskPath;
 }
+
+let cachedGridFsFilenames = { ts: 0, list: [] };
+
+/**
+ * Matches a spoken music query against our pre-uploaded MongoDB GridFS tracks
+ * (so songs like "Imagine Dragons Believer" or "I'm Good Blue" resolve in <200ms without yt-dlp!).
+ */
+export async function findMatchingTrackInGridFS(query) {
+    if (!query || !isMongoConnected || !dbInstance) return null;
+    if (!gridFSBucket) gridFSBucket = new GridFSBucket(dbInstance, { bucketName: "tracks" });
+
+    try {
+        if (Date.now() - cachedGridFsFilenames.ts > 10 * 60 * 1000 || cachedGridFsFilenames.list.length === 0) {
+            const docs = await gridFSBucket.find({}).project({ filename: 1 }).toArray();
+            cachedGridFsFilenames = {
+                ts: Date.now(),
+                list: docs.map(d => d.filename).filter(Boolean)
+            };
+        }
+        const tokens = query.toLowerCase().replace(/[^a-z0-9\s]/g, " ").split(/\s+/).filter(t => t.length >= 2);
+        if (tokens.length === 0) return null;
+        return cachedGridFsFilenames.list.find(fn => {
+            const norm = fn.toLowerCase().replace(/_/g, " ").replace(".mp3", "");
+            return tokens.every(tok => norm.includes(tok));
+        }) || null;
+    } catch (_) {
+        return null;
+    }
+}

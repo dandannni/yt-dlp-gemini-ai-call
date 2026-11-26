@@ -10,9 +10,12 @@ try {
     }
 } catch (_) {}
 
+const explicitPublicUrl = (process.env.PUBLIC_URL || process.env.RENDER_EXTERNAL_URL || "").trim().replace(/\/$/, "");
+
 export const CONFIG = {
     PORT: process.env.PORT || 3000,
-    BASE_URL: (process.env.RENDER_EXTERNAL_URL || "https://gpt-phone-call.onrender.com").replace(/\/$/, ""),
+    LOCKED_BASE_URL: Boolean(explicitPublicUrl),
+    BASE_URL: explicitPublicUrl || `http://localhost:${process.env.PORT || 3000}`,
     DOWNLOAD_DIR: process.env.DOWNLOAD_DIR || (process.platform === "win32" ? "tmp" : "/tmp"),
     TWILIO_ACCOUNT_SID: process.env.TWILIO_ACCOUNT_SID,
     TWILIO_AUTH_TOKEN: process.env.TWILIO_AUTH_TOKEN,

@@ -11,6 +11,7 @@ import {
 import { getPlayerSession } from "../services/player.js";
 import { searchAndDownloadMusic, musicQueue, normalizeMusicQuery } from "../services/music.js";
 import { analyzeAudioIntent } from "../services/gemini.js";
+import { recordFailure } from "../services/logger.js";
 import {
     getUser,
     saveMusicHistory,
@@ -202,6 +203,7 @@ router.all("/process-search", async (req, res) => {
 
     if (!query) {
         console.warn(`[Music] ⚠️ [Call: ${req.body.CallSid}] No speech recognized`);
+        recordFailure("MUSIC_ASR", "Could not recognize song voice recording", { callSid: req.body?.CallSid, path: req.originalUrl });
         const failMsg = isEn ? "Could not understand speech. Please try again." : "לא הצלחתי לזהות דיבור. אנא נסה שוב.";
         await playInterruptible(r, failMsg, `${CONFIG.BASE_URL}/music/menu`, {
             voice: isEn ? user.settings?.english_voice : user.settings?.hebrew_voice
@@ -357,12 +359,18 @@ router.all("/browse-action", async (req, res) => {
     if (key === "5") {
         // Play selected item
         const selected = browse.list[browse.index];
+        const ttsOpts = getUserTtsOptions(user);
         console.log(`[Music] ▶️ [Call: ${req.body.CallSid}] Selected item to play: "${selected}"`);
         searchAndDownloadMusic(req.body.CallSid, selected);
-        const playMsg = isEn ? `Playing ${selected}` : `מנגן את ${selected}`;
-        await playInterruptible(r, playMsg, `${CONFIG.BASE_URL}/music/wait-loop`, {
-            voice: isEn ? user.settings?.english_voice : user.settings?.hebrew_voice
-        });
+        await playSegmentsInterruptible(
+            r,
+            [
+                { text: isEn ? "Playing" : "מנגן את", voice: isEn ? ttsOpts.english_voice : ttsOpts.hebrew_voice },
+                { text: selected }
+            ],
+            `${CONFIG.BASE_URL}/music/wait-loop`,
+            ttsOpts
+        );
         r.redirect(`${CONFIG.BASE_URL}/music/wait-loop`);
         return res.type("text/xml").send(r.toString());
     }
