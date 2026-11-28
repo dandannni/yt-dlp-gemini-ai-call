@@ -1,9 +1,8 @@
 import express from "express";
 import twilio from "twilio";
-import { CONFIG } from "../config.js";
+import { CONFIG, isHebrewText } from "../config.js";
 import { getYnetMivzakim } from "../services/news.js";
 import {
-    gatherPlayOrSay,
     gatherSegmentsOrSay,
     playInterruptible,
     playSegmentsInterruptible,
@@ -38,7 +37,7 @@ router.all("/menu", async (req, res) => {
 
         console.log(`[News] 📰 [Call: ${req.body.CallSid}] Opening Ynet Breaking News (Lang: ${isEn ? "English" : "Hebrew"})`);
 
-        const items = await getYnetMivzakim();
+        const items = await getYnetMivzakim(isEn ? "en" : "he");
         if (!items || items.length === 0) {
             console.warn(`[News] ⚠️ [Call: ${req.body.CallSid}] Could not fetch Ynet items`);
             const errMsg = isEn ? "Could not load breaking news at this time." : "לא הצלחתי לטעון מבזקים כרגע.";
@@ -79,15 +78,19 @@ router.all("/read", async (req, res) => {
         const current = session.items[session.index];
 
         if (isEn) {
+            const titleVoice = isHebrewText(current.title) ? ttsOpts.hebrew_voice : ttsOpts.english_voice;
             const segments = [];
             if (current.time) segments.push({ text: `Time ${current.time}.`, voice: ttsOpts.english_voice });
-            segments.push({ text: current.title, voice: ttsOpts.hebrew_voice });
+            segments.push({ text: current.title, voice: titleVoice });
             segments.push({ text: "Press 6 for next, 4 for previous, 8 for details, Star for menu.", voice: ttsOpts.english_voice });
             await gatherSegmentsOrSay(r, segments, `${CONFIG.BASE_URL}/news/action`, 1, 10, ttsOpts);
         } else {
-            const timePrefix = current.time ? `שעה ${current.time}. ` : "";
-            const prompt = `${timePrefix}${current.title}. לחץ 6 למבזק הבא, 4 לקודם, 8 לפרטים, כוכבית לתפריט.`;
-            await gatherPlayOrSay(r, prompt, `${CONFIG.BASE_URL}/news/action`, 1, 10, ttsOpts);
+            const titleVoice = isHebrewText(current.title) ? ttsOpts.hebrew_voice : ttsOpts.english_voice;
+            const segments = [];
+            if (current.time) segments.push({ text: `שעה ${current.time}.`, voice: ttsOpts.hebrew_voice });
+            segments.push({ text: current.title, voice: titleVoice });
+            segments.push({ text: "לחץ 6 למבזק הבא, 4 לקודם, 8 לפרטים, כוכבית לתפריט.", voice: ttsOpts.hebrew_voice });
+            await gatherSegmentsOrSay(r, segments, `${CONFIG.BASE_URL}/news/action`, 1, 10, ttsOpts);
         }
     } catch (err) {
         console.error(`[News] ❌ /read error:`, err.message);
@@ -135,23 +138,26 @@ router.all("/action", async (req, res) => {
             if (details.length > 650) {
                 details = details.slice(0, 650).replace(/\s+\S*$/, "") + ".";
             }
-            console.log(`[News] 📖 [Call: ${req.body.CallSid}] Reading full news snippet for "${current.title}" (HebrewVoice: ${ttsOpts.hebrew_voice})`);
+            const bodyText = isEn
+                ? `${current.creator ? "Reported by " + current.creator + ". " : ""}${details}`
+                : `${current.creator ? "מאת " + current.creator + ". " : ""}${details}`;
+            const bodyVoice = isHebrewText(bodyText) ? ttsOpts.hebrew_voice : ttsOpts.english_voice;
+            console.log(`[News] 📖 [Call: ${req.body.CallSid}] Reading full news snippet for "${current.title}" (Voice: ${bodyVoice})`);
 
             if (isEn) {
                 await playSegmentsInterruptible(
                     r,
                     [
                         { text: "Details.", voice: ttsOpts.english_voice },
-                        { text: `${current.creator ? current.creator + ". " : ""}${details}`, voice: ttsOpts.hebrew_voice }
+                        { text: bodyText, voice: bodyVoice }
                     ],
                     `${CONFIG.BASE_URL}/news/action`,
                     ttsOpts
                 );
             } else {
-                const detailText = `מאת ${current.creator}. ${details}`;
-                await playInterruptible(r, detailText, `${CONFIG.BASE_URL}/news/action`, {
+                await playInterruptible(r, bodyText, `${CONFIG.BASE_URL}/news/action`, {
                     ...ttsOpts,
-                    voice: ttsOpts.hebrew_voice
+                    voice: bodyVoice
                 });
             }
             r.redirect(`${CONFIG.BASE_URL}/news/read`);

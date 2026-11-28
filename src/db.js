@@ -85,6 +85,23 @@ export async function initDB() {
     }
 }
 
+function ensureUserSettingsDefaults(doc) {
+    if (!doc.settings) doc.settings = {};
+    if (!doc.settings.language) doc.settings.language = "en";
+    if (!doc.settings.model || doc.settings.model.includes("1.5")) {
+        doc.settings.model = "gemini-2.5-flash";
+    }
+    if (!doc.settings.english_voice) {
+        doc.settings.english_voice = "en-US-JennyNeural";
+    }
+    if (!doc.settings.hebrew_voice) {
+        doc.settings.hebrew_voice = "he-IL-HilaNeural";
+    }
+    if (!doc.settings.search_engine || doc.settings.search_engine.startsWith("ytsearch")) {
+        doc.settings.search_engine = "scsearch6:";
+    }
+}
+
 // Get user profile
 export async function getUser(phone) {
     if (!phone) return getDefaultUserData("anonymous");
@@ -96,17 +113,7 @@ export async function getUser(phone) {
                 doc = getDefaultUserData(phone);
                 await usersCollection.insertOne(doc);
             }
-            if (!doc.settings) doc.settings = {};
-            if (!doc.settings.language) doc.settings.language = "en";
-            if (!doc.settings.model || doc.settings.model.includes("1.5")) {
-                doc.settings.model = "gemini-2.5-flash";
-            }
-            if (!doc.settings.english_voice || doc.settings.english_voice.includes("Christopher")) {
-                doc.settings.english_voice = "en-US-JennyNeural";
-            }
-            if (!doc.settings.search_engine || doc.settings.search_engine.startsWith("ytsearch")) {
-                doc.settings.search_engine = "scsearch6:";
-            }
+            ensureUserSettingsDefaults(doc);
             localCache.users[phone] = doc;
             return doc;
         } catch (e) {
@@ -120,17 +127,7 @@ export async function getUser(phone) {
         saveLocalDB();
     }
     const localUser = localCache.users[phone];
-    if (!localUser.settings) localUser.settings = {};
-    if (!localUser.settings.language) localUser.settings.language = "en";
-    if (!localUser.settings.model || localUser.settings.model.includes("1.5")) {
-        localUser.settings.model = "gemini-2.5-flash";
-    }
-    if (!localUser.settings.english_voice || localUser.settings.english_voice.includes("Christopher")) {
-        localUser.settings.english_voice = "en-US-JennyNeural";
-    }
-    if (!localUser.settings.search_engine || localUser.settings.search_engine.startsWith("ytsearch")) {
-        localUser.settings.search_engine = "scsearch6:";
-    }
+    ensureUserSettingsDefaults(localUser);
     return localUser;
 }
 
