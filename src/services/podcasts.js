@@ -167,6 +167,7 @@ export async function resolveDirectAudioUrl(url) {
     }
 
     const promise = (async () => {
+        const t0 = Date.now();
         const controller = new AbortController();
         const timer = setTimeout(() => controller.abort(), 7000);
         try {
@@ -182,10 +183,14 @@ export async function resolveDirectAudioUrl(url) {
             const finalUrl = (res.ok || res.status === 206) && res.url ? res.url : url;
             try { controller.abort(); } catch (_) {}
             clearTimeout(timer);
-            resolvedUrlCache.set(url, { finalUrl, timestamp: Date.now() });
+            const now = Date.now();
+            resolvedUrlCache.set(url, { finalUrl, timestamp: now });
+            resolvedUrlCache.set(finalUrl, { finalUrl, timestamp: now });
+            console.log(`[Podcast] 🔗 CDN resolved in ${now - t0}ms -> ${finalUrl.slice(0, 80)}`);
             return finalUrl;
         } catch (err) {
             clearTimeout(timer);
+            console.warn(`[Podcast] ⚠️ CDN redirect resolution failed in ${Date.now() - t0}ms: ${err.message}`);
             recordFailure("PODCAST_REDIRECT", `Failed resolving audio redirect`, { detail: `${url.slice(0, 80)} -> ${err.message}` });
             return url;
         } finally {
@@ -221,9 +226,11 @@ export async function getPodcastEpisodes(podcastId) {
 
     const cached = feedCache.get(podcast.id);
     if (cached && (Date.now() - cached.timestamp < CACHE_TTL_MS)) {
+        console.log(`[Podcast] 📡 Feed "${podcast.titleEn}" -> ${cached.episodes.length} eps (cache=HIT)`);
         return cached.episodes;
     }
 
+    const t0 = Date.now();
     try {
         let feedUrl = podcast.feedUrl;
         let episodes = [];
@@ -289,6 +296,7 @@ export async function getPodcastEpisodes(podcastId) {
                 timestamp: Date.now(),
                 episodes
             });
+            console.log(`[Podcast] 📡 Feed "${podcast.titleEn}" fetched ${episodes.length} eps in ${Date.now() - t0}ms (cache=MISS)`);
             return episodes;
         }
 

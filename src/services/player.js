@@ -1,4 +1,4 @@
-import { spawn } from "child_process";
+import { spawn, execFile } from "child_process";
 import { Readable } from "stream";
 import path from "path";
 import fs from "fs";
@@ -12,6 +12,245 @@ import { recordFailure, trackOutboundBytes } from "./logger.js";
 
 const VoiceResponse = twilio.twiml.VoiceResponse;
 const STREAM_SECRET = CONFIG.TWILIO_AUTH_TOKEN || "voice-os-telephony-security-secret";
+const CHROME_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
+
+// Podcast chunks: 60s for uncached first/seek play (~4.5s encode on Render free CPU)
+// and 120s for background-prewarmed chunks (~300KB served instantly with Content-Length + Range)
+const PODCAST_COLD_CHUNK_SECONDS = 60;
+const PODCAST_WARM_CHUNK_SECONDS = 120;
+const CHUNK_CACHE_TTL_MS = 15 * 60 * 1000;
+const MAX_CHUNK_CACHE = 8;
+const renderedChunkCache = new Map();     // key -> { buffer, capped, timestamp }
+const inFlightChunkRenders = new Map();   // key -> Promise<{ buffer, capped }>
+let silentMp3BufferPromise = null;
+
+function getChunkCacheKey(url, offset, volume, dur) {
+    const cleanVol = (Math.round((parseFloat(volume) || 1.0) * 100) / 100).toFixed(2);
+    const cleanOff = Math.round(Math.max(0, parseFloat(offset) || 0));
+    return `${url}|${cleanOff}|${cleanVol}|${dur}`;
+}
+
+function getSilentMp3Buffer() {
+    if (!silentMp3BufferPromise) {
+        silentMp3BufferPromise = new Promise((resolve) => {
+            execFile(
+                "ffmpeg",
+                ["-f", "lavfi", "-i", "anullsrc=r=16000:cl=mono", "-t", "0.3", "-c:a", "libmp3lame", "-compression_level", "9", "-b:a", "16k", "-f", "mp3", "pipe:1"],
+                { encoding: "buffer", maxBuffer: 64 * 1024, timeout: 5000 },
+                (err, stdout) => {
+                    resolve(!err && stdout && stdout.length > 0 ? stdout : Buffer.alloc(0));
+                }
+            );
+        });
+    }
+    return silentMp3BufferPromise;
+}
+
+function setCachedChunk(key, value) {
+    if (renderedChunkCache.has(key)) {
+        renderedChunkCache.delete(key);
+    }
+    renderedChunkCache.set(key, { ...value, timestamp: Date.now() });
+    while (renderedChunkCache.size > MAX_CHUNK_CACHE) {
+        const oldestKey = renderedChunkCache.keys().next().value;
+        renderedChunkCache.delete(oldestKey);
+    }
+}
+
+export function hasReadyPodcastChunk(url, offset = 0, volume = 1.0, dur = PODCAST_WARM_CHUNK_SECONDS) {
+    const key = getChunkCacheKey(url, offset, volume, dur);
+    const cached = renderedChunkCache.get(key);
+    if (!cached) return false;
+    if (Date.now() - cached.timestamp >= CHUNK_CACHE_TTL_MS) {
+        renderedChunkCache.delete(key);
+        return false;
+    }
+    return true;
+}
+
+/**
+ * Renders a fixed-duration podcast MP3 chunk cleanly into a Buffer so /stream-audio
+ * serves exact Content-Length & Range 206 instead of timing out Twilio's proxy after 30s.
+ */
+async function renderAudioChunkToBuffer(streamSource, offset, volume, dur, callSid = "prewarm") {
+    const t0 = Date.now();
+    const audioBitrate = "20k";
+    const capMinBytes = dur * 1600; // below this means source reached true episode EOF
+
+    const runFfmpegOnStream = (useNodePipe) => new Promise(async (resolve, reject) => {
+        const abortCtrl = new AbortController();
+        let child = null;
+        let nodeReadable = null;
+        let settled = false;
+        const outChunks = [];
+        let stderrBuf = "";
+
+        const timeoutMs = dur > 90 ? 40000 : 20000;
+        const finishErr = (msg) => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(hardTimer);
+            try { if (nodeReadable) nodeReadable.destroy(); } catch (_) {}
+            try { abortCtrl.abort(); } catch (_) {}
+            try { if (child) child.kill("SIGKILL"); } catch (_) {}
+            reject(new Error(msg));
+        };
+
+        const hardTimer = setTimeout(() => {
+            finishErr(`FFmpeg chunk timeout after ${Math.round(timeoutMs / 1000)}s (off=${offset}s, dur=${dur}s)`);
+        }, timeoutMs);
+
+        let ffArgs = [];
+        if (useNodePipe) {
+            try {
+                const remoteRes = await fetch(streamSource, {
+                    headers: { "User-Agent": CHROME_UA, "Accept": "*/*" },
+                    redirect: "follow",
+                    signal: abortCtrl.signal
+                });
+                if (!remoteRes.ok || !remoteRes.body) {
+                    return finishErr(`Upstream HTTP ${remoteRes.status}`);
+                }
+                ffArgs.push("-probesize", "524288", "-analyzeduration", "2000000", "-i", "pipe:0");
+                if (volume !== 1.0) ffArgs.push("-filter:a", `volume=${volume}`);
+                ffArgs.push("-t", String(dur), "-vn", "-map", "0:a:0", "-c:a", "libmp3lame", "-compression_level", "9", "-b:a", audioBitrate, "-ac", "1", "-ar", "16000", "-f", "mp3", "pipe:1");
+
+                child = spawn("ffmpeg", ffArgs);
+                child.stdin.on("error", () => {});
+                nodeReadable = Readable.fromWeb(remoteRes.body);
+                nodeReadable.on("error", () => {});
+                nodeReadable.pipe(child.stdin);
+            } catch (fetchErr) {
+                return finishErr(fetchErr.message);
+            }
+        } else {
+            ffArgs.push(
+                "-user_agent", CHROME_UA,
+                "-rw_timeout", "10000000",
+                "-probesize", "524288",
+                "-analyzeduration", "2000000"
+            );
+            if (offset > 0) ffArgs.push("-ss", String(offset));
+            ffArgs.push("-i", streamSource);
+            if (volume !== 1.0) ffArgs.push("-filter:a", `volume=${volume}`);
+            ffArgs.push("-t", String(dur), "-vn", "-map", "0:a:0", "-c:a", "libmp3lame", "-compression_level", "9", "-b:a", audioBitrate, "-ac", "1", "-ar", "16000", "-f", "mp3", "pipe:1");
+            child = spawn("ffmpeg", ffArgs);
+        }
+
+        child.stdout.on("data", (d) => outChunks.push(d));
+        child.stderr.on("data", (d) => {
+            if (stderrBuf.length < 1024) stderrBuf += d.toString();
+        });
+        child.on("error", (e) => finishErr(`FFmpeg spawn error: ${e.message}`));
+        child.on("close", (code) => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(hardTimer);
+            try { if (nodeReadable) nodeReadable.destroy(); } catch (_) {}
+            try { abortCtrl.abort(); } catch (_) {}
+            const buffer = Buffer.concat(outChunks);
+            if (code !== 0 && code !== null && buffer.length < 500) {
+                return reject(new Error(`FFmpeg exited ${code}: ${stderrBuf.slice(-180)}`));
+            }
+            const capped = buffer.length >= capMinBytes;
+            console.log(`[Stream] ✅ Rendered chunk off=${offset}s dur=${dur}s -> ${buffer.length} bytes in ${Date.now() - t0}ms (capped=${capped}, pipe=${useNodePipe}, call=${callSid})`);
+            resolve({ buffer, capped });
+        });
+    });
+
+    try {
+        return await runFfmpegOnStream(offset === 0);
+    } catch (err) {
+        if (offset === 0) {
+            console.warn(`[Stream] ⚠️ Node-pipe render failed (${err.message}), retrying direct FFmpeg input...`);
+            return await runFfmpegOnStream(false);
+        }
+        throw err;
+    }
+}
+
+export async function getOrRenderPodcastChunk(rawUrl, offset = 0, volume = 1.0, dur = PODCAST_COLD_CHUNK_SECONDS, callSid = "unknown") {
+    const streamSource = await resolveDirectAudioUrl(rawUrl);
+    const key = getChunkCacheKey(streamSource, offset, volume, dur);
+
+    const cached = renderedChunkCache.get(key);
+    if (cached && (Date.now() - cached.timestamp < CHUNK_CACHE_TTL_MS)) {
+        return { buffer: cached.buffer, capped: cached.capped, cacheStatus: "HIT", streamSource };
+    }
+
+    if (inFlightChunkRenders.has(key)) {
+        const joined = await inFlightChunkRenders.get(key);
+        return { ...joined, cacheStatus: "JOINED", streamSource };
+    }
+
+    console.log(`[Stream] ⚙️ Rendering podcast chunk (cache=MISS) off=${offset}s dur=${dur}s vol=${volume} call=${callSid}`);
+    const renderPromise = renderAudioChunkToBuffer(streamSource, offset, volume, dur, callSid)
+        .then(async (res) => {
+            if (res.buffer.length < 400) {
+                const silentBuf = await getSilentMp3Buffer();
+                return { buffer: silentBuf, capped: false };
+            }
+            setCachedChunk(key, res);
+            return res;
+        })
+        .finally(() => {
+            inFlightChunkRenders.delete(key);
+        });
+
+    inFlightChunkRenders.set(key, renderPromise);
+    const rendered = await renderPromise;
+    return { ...rendered, cacheStatus: "MISS", streamSource };
+}
+
+export function prewarmPodcastChunk(rawUrl, offset = 0, volume = 1.0, dur = PODCAST_COLD_CHUNK_SECONDS) {
+    if (!rawUrl || (!rawUrl.startsWith("http://") && !rawUrl.startsWith("https://"))) return;
+    // Keep background prewarms queued politely (max 1 extra in-flight) so we never thrash 0.1 vCPU
+    if (inFlightChunkRenders.size >= 2) return;
+    resolveDirectAudioUrl(rawUrl)
+        .then((resolved) => {
+            if (hasReadyPodcastChunk(resolved, offset, volume, dur)) return;
+            const key = getChunkCacheKey(resolved, offset, volume, dur);
+            if (inFlightChunkRenders.has(key)) return;
+            console.log(`[Stream] 🔥 Prewarm START off=${offset}s dur=${dur}s -> ${resolved.slice(0, 70)}`);
+            return getOrRenderPodcastChunk(resolved, offset, volume, dur, "prewarm");
+        })
+        .catch((err) => {
+            console.warn(`[Stream] ⚠️ Prewarm failed (non-fatal) off=${offset}s:`, err.message);
+        });
+}
+
+function sendBufferWithRange(req, res, buffer) {
+    const totalSize = buffer.length;
+    const range = req.headers.range;
+    if (range) {
+        const parts = range.replace(/bytes=/, "").split("-");
+        const start = parseInt(parts[0], 10);
+        const end = parts[1] ? Math.min(parseInt(parts[1], 10), totalSize - 1) : totalSize - 1;
+        if (isNaN(start) || start < 0 || start >= totalSize || end < start) {
+            res.setHeader("Content-Range", `bytes */${totalSize}`);
+            return res.status(416).end();
+        }
+        const slice = buffer.subarray(start, end + 1);
+        res.writeHead(206, {
+            "Content-Range": `bytes ${start}-${end}/${totalSize}`,
+            "Accept-Ranges": "bytes",
+            "Content-Length": slice.length,
+            "Content-Type": "audio/mpeg",
+            "Cache-Control": "private, max-age=300"
+        });
+        trackOutboundBytes(slice.length);
+        return res.end(slice);
+    }
+
+    res.writeHead(200, {
+        "Content-Type": "audio/mpeg",
+        "Content-Length": totalSize,
+        "Accept-Ranges": "bytes",
+        "Cache-Control": "private, max-age=300"
+    });
+    trackOutboundBytes(totalSize);
+    return res.end(buffer);
+}
 
 export function generateStreamToken(callSid, timestamp = Date.now()) {
     const payload = `${callSid}:${timestamp}`;
@@ -50,23 +289,24 @@ export function getPlayerSession(callSid) {
             returnUrl: `${CONFIG.BASE_URL}/twiml`,
             playlist: null,
             lastChunkCapped: false,
-            lastChunkStartOffset: 0
+            lastChunkStartOffset: 0,
+            lastChunkDuration: PODCAST_COLD_CHUNK_SECONDS
         });
     }
     return playerSessions.get(callSid);
 }
 
-const PODCAST_CHUNK_SECONDS = 1200; // 20-minute segments (max ~3MB/chunk @ 20kbps)
-
 /**
  * Handle HTTP Streaming of Audio with exact FFmpeg offset, volume, and clean presentation timestamps
  */
 export async function handleStreamAudio(req, res) {
+    const reqStart = Date.now();
     const fileUrl = req.query.url;
     const callSid = req.query.callSid;
     const token = req.query.token;
     const offset = Math.max(0, parseFloat(req.query.offset) || 0);
     const volume = Math.max(0.1, parseFloat(req.query.volume) || 1.0);
+    const reqDur = Math.min(300, Math.max(15, parseInt(req.query.dur, 10) || PODCAST_COLD_CHUNK_SECONDS));
 
     if (!fileUrl) {
         return res.status(400).send("Missing audio url");
@@ -84,8 +324,7 @@ export async function handleStreamAudio(req, res) {
 
     session.lastChunkCapped = false;
     session.lastChunkStartOffset = offset;
-    const audioBitrate = session.type === "podcast" ? "20k" : "32k";
-    const chunkThresholdBytes = session.type === "podcast" ? (PODCAST_CHUNK_SECONDS - 15) * 2400 : Number.MAX_SAFE_INTEGER;
+    session.lastChunkDuration = reqDur;
 
     // Resolve local file if URL points to our own audio storage
     let localFilePath = null;
@@ -109,111 +348,34 @@ export async function handleStreamAudio(req, res) {
         }
     }
 
+    // Fast, buffered chunk engine for ALL remote podcast streams (guarantees Content-Length + Range + zero 30s timeout!)
+    if (!localFilePath && session.type === "podcast") {
+        try {
+            const { buffer, capped, cacheStatus } = await getOrRenderPodcastChunk(fileUrl, offset, volume, reqDur, callSid);
+            session.lastChunkCapped = capped;
+            if (!res.writableEnded && !req.destroyed) {
+                console.log(`[Stream] 🎧 Serving podcast chunk off=${offset}s dur=${reqDur}s size=${buffer.length}B cache=${cacheStatus} in ${Date.now() - reqStart}ms (call=${callSid})`);
+                return sendBufferWithRange(req, res, buffer);
+            }
+            console.warn(`[Stream] ⚠️ Client disconnected before buffered chunk could be sent (${Date.now() - reqStart}ms)`);
+            recordFailure("STREAM_TIMEOUT_ABORT", `Twilio aborted before chunk finished after ${Date.now() - reqStart}ms`, { callSid, path: req.originalUrl });
+            return;
+        } catch (err) {
+            console.error(`[Stream] ❌ Podcast chunk render failed (${Date.now() - reqStart}ms):`, err.message);
+            recordFailure("STREAM_PODCAST_ERR", err.message, { callSid, path: req.originalUrl, status: 502, detail: fileUrl.slice(0, 100) });
+            if (!res.headersSent) {
+                return res.status(502).send(`Podcast stream error: ${err.message}`);
+            }
+            return res.end();
+        }
+    }
+
     let streamSource = fileUrl;
     if (!localFilePath && (fileUrl.startsWith("http://") || fileUrl.startsWith("https://"))) {
         streamSource = await resolveDirectAudioUrl(fileUrl);
     }
 
-    const CHROME_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
-
-    // Remote stream with offset === 0: fetch in Node (fast TLS/CDN handling) and pipe to FFmpeg stdin
-    if (!localFilePath && offset === 0) {
-        const abortCtrl = new AbortController();
-        let child = null;
-
-        req.on("close", () => {
-            try { abortCtrl.abort(); } catch (_) {}
-            try { if (child) child.kill("SIGKILL"); } catch (_) {}
-        });
-
-        try {
-            const remoteRes = await fetch(streamSource, {
-                headers: { "User-Agent": CHROME_UA, "Accept": "*/*" },
-                redirect: "follow",
-                signal: abortCtrl.signal
-            });
-
-            if (!remoteRes.ok || !remoteRes.body) {
-                console.error(`[Player] ❌ Upstream audio HTTP ${remoteRes.status} for ${streamSource.slice(0, 80)}`);
-                recordFailure("STREAM_UPSTREAM", `Upstream audio returned HTTP ${remoteRes.status}`, { callSid, path: req.originalUrl, status: 502, detail: streamSource.slice(0, 100) });
-                return res.status(502).send(`Upstream audio error: HTTP ${remoteRes.status}`);
-            }
-
-            res.setHeader("Content-Type", "audio/mpeg");
-            res.setHeader("Cache-Control", "no-cache, no-store, must-revalidate, max-age=0");
-            res.setHeader("Pragma", "no-cache");
-            res.setHeader("Expires", "0");
-            res.setHeader("Transfer-Encoding", "chunked");
-            if (typeof res.flushHeaders === "function") {
-                res.flushHeaders();
-            }
-
-            const ffArgs = [
-                "-probesize", "524288",
-                "-analyzeduration", "2000000",
-                "-i", "pipe:0"
-            ];
-            if (volume !== 1.0) {
-                ffArgs.push("-filter:a", `volume=${volume}`);
-            }
-            if (session.type === "podcast") {
-                ffArgs.push("-t", PODCAST_CHUNK_SECONDS.toString());
-            }
-            ffArgs.push(
-                "-vn", // CRITICAL: Skip embedded album artwork/video to prevent hang & 30s timeout
-                "-map", "0:a:0", // Strictly map only the first audio stream
-                "-c:a", "libmp3lame",
-                "-b:a", audioBitrate,
-                "-ac", "1",
-                "-ar", "16000",
-                "-f", "mp3",
-                "pipe:1"
-            );
-
-            let bytesSent = 0;
-            child = spawn("ffmpeg", ffArgs);
-            child.stdin.on("error", () => {});
-            child.stdout.on("data", (chunk) => {
-                bytesSent += chunk.length;
-                trackOutboundBytes(chunk.length);
-            });
-            child.stdout.pipe(res);
-
-            let stderrBuf = "";
-            child.stderr.on("data", (d) => {
-                if (stderrBuf.length < 1024) stderrBuf += d.toString();
-            });
-            child.on("error", (e) => {
-                console.error("[Player] ❌ FFmpeg spawn error:", e.message);
-                recordFailure("STREAM_FFMPEG", e.message, { callSid, path: req.originalUrl });
-                try { res.end(); } catch (_) {}
-            });
-            child.on("close", (code) => {
-                if (bytesSent >= chunkThresholdBytes) {
-                    session.lastChunkCapped = true;
-                }
-                if (code !== 0 && code !== null && !abortCtrl.signal.aborted) {
-                    console.warn(`[Player] ⚠️ FFmpeg pipe exited (${code}): ${stderrBuf.slice(-200)}`);
-                    recordFailure("STREAM_FFMPEG", `FFmpeg pipe exited (${code})`, { callSid, path: req.originalUrl, detail: stderrBuf.slice(-150) });
-                }
-                try { res.end(); } catch (_) {}
-            });
-
-            const nodeReadable = Readable.fromWeb(remoteRes.body);
-            nodeReadable.on("error", () => {
-                try { if (child) child.kill("SIGKILL"); } catch (_) {}
-            });
-            nodeReadable.pipe(child.stdin);
-            return;
-        } catch (err) {
-            if (!abortCtrl.signal.aborted) {
-                console.error("[Player] ❌ Remote fetch stream error:", err.message);
-                recordFailure("STREAM_FETCH", err.message, { callSid, path: req.originalUrl, detail: streamSource.slice(0, 100) });
-            }
-            try { if (!res.headersSent) res.status(502).send("Stream error"); else res.end(); } catch (_) {}
-            return;
-        }
-    }
+    const audioBitrate = session.type === "podcast" ? "20k" : "24k";
 
     // Strict Anti-Cache Headers for dynamic offset/volume FFmpeg streams
     res.setHeader("Content-Type", "audio/mpeg");
@@ -222,28 +384,25 @@ export async function handleStreamAudio(req, res) {
     res.setHeader("Expires", "0");
     res.setHeader("Transfer-Encoding", "chunked");
     if (typeof res.flushHeaders === "function") {
-        res.flushHeaders(); // Satisfies Cloudflare/Render 30s initial response timeout instantly
+        res.flushHeaders();
     }
 
     let ffmpegArgs = [];
     if (localFilePath) {
         ffmpegArgs.push("-probesize", "524288", "-analyzeduration", "1000000");
-        if (offset > 0) {
-            ffmpegArgs.push("-ss", offset.toString());
-        }
+        if (offset > 0) ffmpegArgs.push("-ss", offset.toString());
         ffmpegArgs.push("-i", localFilePath);
     } else {
         ffmpegArgs.push(
             "-user_agent", CHROME_UA,
+            "-rw_timeout", "10000000",
             "-probesize", "524288",
             "-analyzeduration", "2000000",
             "-reconnect", "1",
             "-reconnect_streamed", "1",
             "-reconnect_delay_max", "5"
         );
-        if (offset > 0) {
-            ffmpegArgs.push("-ss", offset.toString());
-        }
+        if (offset > 0) ffmpegArgs.push("-ss", offset.toString());
         ffmpegArgs.push("-i", streamSource);
     }
 
@@ -251,13 +410,14 @@ export async function handleStreamAudio(req, res) {
         ffmpegArgs.push("-filter:a", `volume=${volume}`);
     }
     if (session.type === "podcast") {
-        ffmpegArgs.push("-t", PODCAST_CHUNK_SECONDS.toString());
+        ffmpegArgs.push("-t", String(reqDur));
     }
 
     ffmpegArgs.push(
         "-vn",
         "-map", "0:a:0",
         "-c:a", "libmp3lame",
+        "-compression_level", "9",
         "-b:a", audioBitrate,
         "-ac", "1",
         "-ar", "16000",
@@ -266,6 +426,7 @@ export async function handleStreamAudio(req, res) {
     );
 
     let bytesSent = 0;
+    let clientAborted = false;
     const child = spawn("ffmpeg", ffmpegArgs);
     child.stdout.on("data", (chunk) => {
         bytesSent += chunk.length;
@@ -279,18 +440,25 @@ export async function handleStreamAudio(req, res) {
     });
 
     req.on("close", () => {
-        try {
-            child.kill("SIGKILL");
-        } catch (e) {}
+        if (!res.writableEnded) {
+            clientAborted = true;
+            const ms = Date.now() - reqStart;
+            console.warn(`[Stream] ⚠️ Client aborted live FFmpeg stream after ${ms}ms (${bytesSent} bytes sent)`);
+            recordFailure("STREAM_ABORT", `Live stream closed early after ${ms}ms`, { callSid, path: req.originalUrl, detail: `bytes=${bytesSent}` });
+        }
+        try { child.kill("SIGKILL"); } catch (e) {}
     });
 
     child.on("close", (code) => {
-        if (bytesSent >= chunkThresholdBytes) {
+        const ms = Date.now() - reqStart;
+        if (bytesSent >= reqDur * 1600) {
             session.lastChunkCapped = true;
         }
-        if (code !== 0 && code !== null) {
-            console.warn(`[Player] ⚠️ FFmpeg exited (${code}): ${stderrBuf.slice(-200)}`);
-            recordFailure("STREAM_FFMPEG", `FFmpeg seek stream exited (${code})`, { callSid, path: req.originalUrl, detail: stderrBuf.slice(-150) });
+        if (code !== 0 && code !== null && !clientAborted) {
+            console.warn(`[Player] ⚠️ FFmpeg exited (${code}) in ${ms}ms: ${stderrBuf.slice(-200)}`);
+            recordFailure("STREAM_FFMPEG", `FFmpeg stream exited (${code})`, { callSid, path: req.originalUrl, detail: stderrBuf.slice(-150) });
+        } else {
+            console.log(`[Stream] ✅ Direct stream completed ${bytesSent} bytes in ${ms}ms (call=${callSid})`);
         }
         try { res.end(); } catch (_) {}
     });
@@ -339,7 +507,16 @@ export async function handlePlayerPlay(req, res) {
 
     // Fast Zero-FFmpeg Direct Path for pre-compressed local/GridFS tracks at offset=0 & volume=1.0
     let playUrl = `${CONFIG.BASE_URL}/stream-audio?url=${encodeURIComponent(session.fileUrl)}&callSid=${encodeURIComponent(req.body.CallSid)}&token=${token}&offset=${offset}&volume=${vol}&_cb=${cb}`;
-    if (offset === 0 && Math.abs(vol - 1.0) < 0.05 && (session.fileUrl.includes("/audio/") || session.fileUrl.includes("/tracks/"))) {
+    if (session.type === "podcast" && !session.fileUrl.includes("/audio/") && !session.fileUrl.includes("/tracks/")) {
+        const resolvedSource = await resolveDirectAudioUrl(session.fileUrl);
+        const dur = hasReadyPodcastChunk(resolvedSource, offset, vol, PODCAST_WARM_CHUNK_SECONDS)
+            ? PODCAST_WARM_CHUNK_SECONDS
+            : PODCAST_COLD_CHUNK_SECONDS;
+        session.lastChunkDuration = dur;
+        playUrl = `${CONFIG.BASE_URL}/stream-audio?url=${encodeURIComponent(session.fileUrl)}&callSid=${encodeURIComponent(req.body.CallSid)}&token=${token}&offset=${offset}&volume=${vol}&dur=${dur}&_cb=${cb}`;
+        // Pre-warm NEXT 3-minute chunk while the caller listens to current chunk
+        prewarmPodcastChunk(resolvedSource, offset + dur, vol, PODCAST_WARM_CHUNK_SECONDS);
+    } else if (offset === 0 && Math.abs(vol - 1.0) < 0.05 && (session.fileUrl.includes("/audio/") || session.fileUrl.includes("/tracks/"))) {
         const part = session.fileUrl.split("/audio/")[1] || session.fileUrl.split("/tracks/")[1];
         const cleanPart = part ? part.split("?")[0] : "";
         if (cleanPart && !cleanPart.startsWith("track_")) {
@@ -347,7 +524,7 @@ export async function handlePlayerPlay(req, res) {
         }
     }
 
-    console.log(`[Player] ▶️ [Call: ${req.body.CallSid}] Playing: "${session.title || session.query}" from ${session.offset.toFixed(1)}s`);
+    console.log(`[Player] ▶️ [Call: ${req.body.CallSid}] Playing: "${session.title || session.query}" from ${session.offset.toFixed(1)}s${session.type === "podcast" ? ` (dur=${session.lastChunkDuration}s)` : ""}`);
 
     const g = r.gather({
         input: "dtmf",
@@ -536,10 +713,10 @@ export async function handlePlayerPostFinish(req, res) {
     const returnDest = session.returnUrl || `${CONFIG.BASE_URL}/twiml`;
 
     try {
-        // Seamless auto-continuation for long podcasts split into 20-minute low-bandwidth chunks
+        // Seamless auto-continuation for long podcasts split into fast low-bandwidth chunks
         if (!key && session.type === "podcast" && session.lastChunkCapped) {
             session.lastChunkCapped = false;
-            session.offset = (session.lastChunkStartOffset || session.offset || 0) + PODCAST_CHUNK_SECONDS;
+            session.offset = (session.lastChunkStartOffset || session.offset || 0) + (session.lastChunkDuration || PODCAST_COLD_CHUNK_SECONDS);
             console.log(`[Player] ⏭️ [Call: ${req.body.CallSid}] Continuing next podcast chunk at ${session.offset}s`);
             r.redirect(`${CONFIG.BASE_URL}/player-play`);
             return res.type("text/xml").send(r.toString());

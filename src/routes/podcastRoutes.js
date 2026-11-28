@@ -14,7 +14,7 @@ import {
     playSegmentsInterruptible,
     getUserTtsOptions
 } from "../services/tts.js";
-import { getPlayerSession } from "../services/player.js";
+import { getPlayerSession, prewarmPodcastChunk } from "../services/player.js";
 import { getUser } from "../db.js";
 import { recordFailure } from "../services/logger.js";
 
@@ -137,10 +137,14 @@ router.all("/browse", async (req, res) => {
 
         const currentEp = session.episodes[session.epIndex];
 
-        // Non-blocking background pre-resolution while caller listens to the episode title
-        if (currentEp.audioUrl && !currentEp.resolvedUrl) {
-            resolveDirectAudioUrl(currentEp.audioUrl)
-                .then((resolved) => { currentEp.resolvedUrl = resolved; })
+        // Non-blocking background pre-resolution + chunk 0 pre-warm while caller listens to title
+        if (currentEp.audioUrl) {
+            const targetRaw = currentEp.resolvedUrl || currentEp.audioUrl;
+            resolveDirectAudioUrl(targetRaw)
+                .then((resolved) => {
+                    currentEp.resolvedUrl = resolved;
+                    prewarmPodcastChunk(resolved, 0, 1.0, 60);
+                })
                 .catch(() => {});
         }
 

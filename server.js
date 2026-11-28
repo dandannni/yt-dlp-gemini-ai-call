@@ -44,15 +44,17 @@ app.use((req, res, next) => {
         CONFIG.BASE_URL = `${proto}://${fwdHost}`.replace(/\/$/, "");
     }
 
-    const isAudioPath = req.path.startsWith("/audio") || req.path.startsWith("/music") || req.path.startsWith("/tracks") || req.path === "/stream-audio";
+    const isAudioPath = req.path.startsWith("/audio") || req.path.startsWith("/tracks") || req.path === "/stream-audio" || (req.path.startsWith("/music/") && req.path.endsWith(".mp3"));
+    const isHealthPath = req.path === "/health" || req.path === "/" || req.path === "/favicon.ico";
     const callSid = req.body?.CallSid || req.query?.callSid || null;
     if (isAudioPath) {
         metrics.totalAudioRequests++;
-    } else {
+        console.log(`[HTTP] 🎵 ${req.method} ${req.path} | Call: ${callSid || "none"} | Range: ${req.headers.range || "full"}`);
+    } else if (!isHealthPath) {
         metrics.totalWebhookRequests++;
         const caller = req.body?.From || req.query?.From || "web";
         const digits = req.body?.Digits !== undefined ? `[DTMF: "${req.body.Digits}"]` : "";
-        console.log(`[HTTP] 📲 ${req.method} ${req.originalUrl} | Caller: ${caller} ${digits}`);
+        console.log(`[HTTP] 📲 ${req.method} ${req.originalUrl} | Call: ${callSid || "web"} | Caller: ${caller} ${digits}`);
         if (req.query?.fallback) {
             metrics.twilioFallbackTriggers++;
             recordFailure("TWILIO_FALLBACK_HIT", "Twilio hit fallback URL because primary handler failed", {
@@ -65,13 +67,27 @@ app.use((req, res, next) => {
 
     res.on("finish", () => {
         const ms = Date.now() - reqStart;
-        if (!isAudioPath && ms > 6000) {
+        if (!isHealthPath) {
+            const loc = res.getHeader("content-length") || res.getHeader("transfer-encoding") || "-";
+            console.log(`[HTTP] ✅ ${req.method} ${req.path} -> ${res.statusCode} in ${ms}ms (size/enc=${loc})`);
+        }
+        if (!isAudioPath && !isHealthPath && ms > 6000) {
             recordFailure("SLOW_WEBHOOK", `Webhook took ${ms}ms (Twilio limit is 15000ms)`, { callSid, path: req.originalUrl, status: res.statusCode });
         }
         if (res.statusCode >= 500) {
             recordFailure("HTTP_5XX", `Server returned HTTP ${res.statusCode} after ${ms}ms`, { callSid, path: req.originalUrl, status: res.statusCode });
         } else if (res.statusCode >= 400 && req.path !== "/favicon.ico") {
             recordFailure("HTTP_4XX", `Returned HTTP ${res.statusCode} after ${ms}ms`, { callSid, path: req.originalUrl, status: res.statusCode });
+        }
+    });
+
+    res.on("close", () => {
+        if (!res.writableEnded && !isHealthPath) {
+            const ms = Date.now() - reqStart;
+            console.warn(`[HTTP] ⚠️ CLIENT_ABORT on ${req.method} ${req.path} after ${ms}ms (Call: ${callSid || "none"})`);
+            if (isAudioPath || ms > 2000) {
+                recordFailure("CLIENT_ABORT", `Client closed ${req.path} prematurely after ${ms}ms`, { callSid, path: req.originalUrl, detail: `Elapsed=${ms}ms` });
+            }
         }
     });
 
