@@ -114,8 +114,16 @@ function trimFeedXml(xmlText, maxItems = 12) {
     return xmlText.slice(0, idx) + "\n</channel>\n</rss>";
 }
 
+function makeEpisodeKey(feedKey, rawGuid, title, audioUrl) {
+    const clean = (s) => (s || "").replace(/[.$]/g, "_").trim(); // MongoDB dot/dollar safe key
+    if (rawGuid && clean(rawGuid)) return clean(rawGuid).slice(0, 160);
+    const cleanTitle = clean(title).slice(0, 80);
+    if (cleanTitle) return `${clean(feedKey)}::${cleanTitle}`;
+    return clean((audioUrl || "").split("?")[0]).slice(0, 160) || `${clean(feedKey)}::ep`;
+}
+
 // Fallback regex XML parser if rss-parser encounters stream or encoding anomalies
-function parseFeedXMLRegex(xmlText) {
+function parseFeedXMLRegex(xmlText, feedKey = "feed") {
     const items = [];
     const itemRegex = /<item[\s\S]*?<\/item>/gi;
     let match;
@@ -124,6 +132,7 @@ function parseFeedXMLRegex(xmlText) {
         const titleMatch = itemBlock.match(/<title>(?:<!\[CDATA\[)?([\s\S]*?)(?:\]\]>)?<\/title>/i);
         const encMatch = itemBlock.match(/<enclosure[^>]+url=["']([^"']+)["']/i);
         const linkMatch = itemBlock.match(/<link>(?:<!\[CDATA\[)?([\s\S]*?)(?:\]\]>)?<\/link>/i);
+        const guidMatch = itemBlock.match(/<guid[^>]*>(?:<!\[CDATA\[)?([\s\S]*?)(?:\]\]>)?<\/guid>/i);
         const descMatch = itemBlock.match(/<(?:itunes:summary|description)>(?:<!\[CDATA\[)?([\s\S]*?)(?:\]\]>)?<\/(?:itunes:summary|description)>/i);
         const pubDateMatch = itemBlock.match(/<pubDate>(?:<!\[CDATA\[)?([\s\S]*?)(?:\]\]>)?<\/pubDate>/i);
 
@@ -131,11 +140,13 @@ function parseFeedXMLRegex(xmlText) {
         const audioUrl = (rawUrl || "").replace(/&amp;/g, "&").trim();
         const rawTitle = titleMatch ? titleMatch[1] : "Episode";
         const rawDesc = descMatch ? descMatch[1] : "";
+        const title = cleanPodcastTitle(rawTitle);
 
         if (audioUrl) {
             items.push({
                 index: items.length,
-                title: cleanPodcastTitle(rawTitle),
+                guid: makeEpisodeKey(feedKey, guidMatch?.[1], title, audioUrl),
+                title,
                 description: cleanPodcastDescription(rawDesc),
                 pubDate: pubDateMatch ? pubDateMatch[1] : "",
                 audioUrl
@@ -220,24 +231,39 @@ export function getCachedPodcastAudioFilename(podcastId, episode) {
     return audioFilename;
 }
 
-export async function getPodcastEpisodes(podcastId) {
-    const podcast = PODCAST_CATALOG.find(p => p.id === parseInt(podcastId));
-    if (!podcast) return [];
+function mapParsedItems(parsedItems, feedKey) {
+    return (parsedItems || []).slice(0, 10).map((item, idx) => {
+        const title = cleanPodcastTitle(item.title);
+        const audioUrl = (item.enclosure?.url || item.link || "").replace(/&amp;/g, "&").trim();
+        return {
+            index: idx,
+            guid: makeEpisodeKey(feedKey, item.guid || item.id, title, audioUrl),
+            title,
+            description: cleanPodcastDescription(item.contentSnippet || item.summary || item.content || ""),
+            pubDate: item.pubDate,
+            audioUrl
+        };
+    }).filter(ep => ep.audioUrl);
+}
 
-    const cached = feedCache.get(podcast.id);
+/**
+ * Fetches & parses up to 10 episodes for ANY RSS podcast feed URL (built-in or custom)
+ */
+export async function getPodcastEpisodesByFeedUrl(feedUrl, label = "Custom Podcast") {
+    if (!feedUrl) return [];
+    const cacheKey = feedUrl.trim();
+    const cached = feedCache.get(cacheKey);
     if (cached && (Date.now() - cached.timestamp < CACHE_TTL_MS)) {
-        console.log(`[Podcast] 📡 Feed "${podcast.titleEn}" -> ${cached.episodes.length} eps (cache=HIT)`);
+        console.log(`[Podcast] 📡 Feed "${label}" -> ${cached.episodes.length} eps (cache=HIT)`);
         return cached.episodes;
     }
 
     const t0 = Date.now();
     try {
-        let feedUrl = podcast.feedUrl;
         let episodes = [];
 
-        // Fetch with browser User-Agent + 8s timeout so Twilio webhooks never hang
         try {
-            const res = await fetch(feedUrl, {
+            const res = await fetch(cacheKey, {
                 headers: {
                     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
                     "Accept": "application/rss+xml, application/xml, text/xml, */*"
@@ -250,67 +276,80 @@ export async function getPodcastEpisodes(podcastId) {
                 if (parser) {
                     try {
                         const parsed = await parser.parseString(xmlText);
-                        if (parsed && parsed.items && parsed.items.length > 0) {
-                            episodes = parsed.items.slice(0, 10).map((item, idx) => ({
-                                index: idx,
-                                title: cleanPodcastTitle(item.title),
-                                description: cleanPodcastDescription(item.contentSnippet || item.summary || item.content || ""),
-                                pubDate: item.pubDate,
-                                audioUrl: (item.enclosure?.url || item.link || "").replace(/&amp;/g, "&").trim()
-                            })).filter(ep => ep.audioUrl);
-                        }
+                        episodes = mapParsedItems(parsed?.items, label);
                     } catch (_) {
-                        episodes = parseFeedXMLRegex(xmlText);
+                        episodes = parseFeedXMLRegex(xmlText, label);
                     }
                 } else {
-                    episodes = parseFeedXMLRegex(xmlText);
+                    episodes = parseFeedXMLRegex(xmlText, label);
                 }
             }
         } catch (fetchErr) {
-            console.warn(`[Podcast] Direct fetch error for ${podcast.titleEn}:`, fetchErr.message);
+            console.warn(`[Podcast] Direct fetch error for ${label}:`, fetchErr.message);
         }
 
-        // Secondary fallback if direct fetch failed and rss-parser is loaded
         if (episodes.length === 0 && parser) {
             try {
                 const parsed = await Promise.race([
-                    parser.parseURL(feedUrl),
+                    parser.parseURL(cacheKey),
                     new Promise((_, reject) => setTimeout(() => reject(new Error("parseURL timeout")), 6000))
                 ]);
-                if (parsed && parsed.items) {
-                    episodes = parsed.items.slice(0, 10).map((item, idx) => ({
-                        index: idx,
-                        title: cleanPodcastTitle(item.title),
-                        description: cleanPodcastDescription(item.contentSnippet || item.summary || item.content || ""),
-                        pubDate: item.pubDate,
-                        audioUrl: (item.enclosure?.url || item.link || "").replace(/&amp;/g, "&").trim()
-                    })).filter(ep => ep.audioUrl);
-                }
+                episodes = mapParsedItems(parsed?.items, label);
             } catch (pErr) {
-                console.warn(`[Podcast] parseURL fallback error for ${podcast.titleEn}:`, pErr.message);
+                console.warn(`[Podcast] parseURL fallback error for ${label}:`, pErr.message);
             }
         }
 
         if (episodes.length > 0) {
-            feedCache.set(podcast.id, {
-                timestamp: Date.now(),
-                episodes
-            });
-            console.log(`[Podcast] 📡 Feed "${podcast.titleEn}" fetched ${episodes.length} eps in ${Date.now() - t0}ms (cache=MISS)`);
+            feedCache.set(cacheKey, { timestamp: Date.now(), episodes });
+            console.log(`[Podcast] 📡 Feed "${label}" fetched ${episodes.length} eps in ${Date.now() - t0}ms (cache=MISS)`);
             return episodes;
         }
 
-        // Return stale cache rather than failing if feed temporarily errored
         if (cached && cached.episodes?.length > 0) {
-            console.warn(`[Podcast] Returning stale feed cache for ${podcast.titleEn}`);
+            console.warn(`[Podcast] Returning stale feed cache for ${label}`);
             return cached.episodes;
         }
-        recordFailure("PODCAST_RSS", `Returned 0 episodes for ${podcast.titleEn}`, { detail: feedUrl });
+        recordFailure("PODCAST_RSS", `Returned 0 episodes for ${label}`, { detail: cacheKey });
         return [];
     } catch (err) {
-        console.error(`Failed to fetch podcast ${podcast.title}:`, err.message);
-        recordFailure("PODCAST_RSS", `Failed fetching RSS for ${podcast.titleEn}`, { detail: err.message });
+        console.error(`Failed to fetch podcast ${label}:`, err.message);
+        recordFailure("PODCAST_RSS", `Failed fetching RSS for ${label}`, { detail: err.message });
         return cached?.episodes || [];
+    }
+}
+
+export async function getPodcastEpisodes(podcastId) {
+    const podcast = PODCAST_CATALOG.find(p => p.id === parseInt(podcastId));
+    if (!podcast) return [];
+    return getPodcastEpisodesByFeedUrl(podcast.feedUrl, podcast.titleEn);
+}
+
+/**
+ * Search Apple Podcasts / iTunes directory (free, no API key) and return feeds with RSS URLs
+ */
+export async function searchITunesPodcasts(query, limit = 5) {
+    const cleanQ = (query || "").trim();
+    if (!cleanQ) return [];
+    try {
+        const url = `https://itunes.apple.com/search?media=podcast&entity=podcast&limit=${limit}&term=${encodeURIComponent(cleanQ)}`;
+        const res = await fetch(url, {
+            headers: { "Accept": "application/json", "User-Agent": "VoiceOS/10.1" },
+            signal: AbortSignal.timeout(6000)
+        });
+        if (!res.ok) throw new Error(`iTunes HTTP ${res.status}`);
+        const data = await res.json();
+        return (data.results || [])
+            .filter(r => r.feedUrl && r.collectionName)
+            .map(r => ({
+                title: r.collectionName.replace(/[*<>`]/g, "").trim(),
+                artist: (r.artistName || "").replace(/[*<>`]/g, "").trim(),
+                feedUrl: r.feedUrl.trim()
+            }));
+    } catch (err) {
+        console.error(`[Podcast] ❌ iTunes search error for "${cleanQ}":`, err.message);
+        recordFailure("ITUNES_SEARCH", err.message, { detail: cleanQ });
+        return [];
     }
 }
 

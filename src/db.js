@@ -21,6 +21,10 @@ export function getDefaultUserData(phone) {
         playlists: {
             "Favorites": []
         },
+        custom_podcasts: [],
+        podcast_progress: {},
+        last_podcast: null,
+        voice_notes: [],
         settings: {
             language: "en", // Default to English ('en' | 'he')
             model: "gemini-2.5-flash",
@@ -100,6 +104,9 @@ function ensureUserSettingsDefaults(doc) {
     if (!doc.settings.search_engine || doc.settings.search_engine.startsWith("ytsearch")) {
         doc.settings.search_engine = "scsearch6:";
     }
+    if (!Array.isArray(doc.custom_podcasts)) doc.custom_podcasts = [];
+    if (!doc.podcast_progress || typeof doc.podcast_progress !== "object") doc.podcast_progress = {};
+    if (!Array.isArray(doc.voice_notes)) doc.voice_notes = [];
 }
 
 // Get user profile
@@ -261,6 +268,119 @@ export async function updateUserSettings(phone, partialSettings) {
     return updateUser(phone, (u) => {
         if (!u.settings) u.settings = {};
         u.settings = { ...u.settings, ...partialSettings };
+    });
+}
+
+// Podcast Playback Resume Progress
+export function getProgressSeconds(entry) {
+    if (typeof entry === "number") return entry;
+    return entry && typeof entry.offset === "number" ? entry.offset : 0;
+}
+
+export async function savePodcastProgress(phone, episodeKey, offsetSeconds, meta = {}) {
+    if (!phone || !episodeKey) return null;
+    const cleanOffset = Math.max(0, Math.round(Number(offsetSeconds) || 0));
+    if (cleanOffset < 10) return null;
+
+    return updateUser(phone, (u) => {
+        if (!u.podcast_progress || typeof u.podcast_progress !== "object") u.podcast_progress = {};
+        u.podcast_progress[episodeKey] = {
+            offset: cleanOffset,
+            title: meta.title || u.podcast_progress[episodeKey]?.title || "",
+            podcastTitle: meta.podcastTitle || u.podcast_progress[episodeKey]?.podcastTitle || "",
+            audioUrl: meta.audioUrl || u.podcast_progress[episodeKey]?.audioUrl || "",
+            podcastId: meta.podcastId || u.podcast_progress[episodeKey]?.podcastId || null,
+            feedUrl: meta.feedUrl || u.podcast_progress[episodeKey]?.feedUrl || "",
+            updatedAt: Date.now()
+        };
+        // Keep up to 40 recent episode bookmarks
+        const keys = Object.keys(u.podcast_progress);
+        if (keys.length > 40) {
+            keys.sort((a, b) => (u.podcast_progress[a]?.updatedAt || 0) - (u.podcast_progress[b]?.updatedAt || 0));
+            for (const oldKey of keys.slice(0, keys.length - 40)) {
+                delete u.podcast_progress[oldKey];
+            }
+        }
+        u.last_podcast = {
+            episodeKey,
+            offset: cleanOffset,
+            title: meta.title || "",
+            podcastTitle: meta.podcastTitle || "",
+            audioUrl: meta.audioUrl || "",
+            podcastId: meta.podcastId || null,
+            feedUrl: meta.feedUrl || "",
+            updatedAt: Date.now()
+        };
+    });
+}
+
+export async function clearPodcastProgress(phone, episodeKey) {
+    if (!phone || !episodeKey) return null;
+    return updateUser(phone, (u) => {
+        if (u.podcast_progress && u.podcast_progress[episodeKey]) {
+            delete u.podcast_progress[episodeKey];
+        }
+        if (u.last_podcast && u.last_podcast.episodeKey === episodeKey) {
+            u.last_podcast = null;
+        }
+    });
+}
+
+// Custom RSS Podcasts
+export async function getCustomPodcasts(phone) {
+    const user = await getUser(phone);
+    return user.custom_podcasts || [];
+}
+
+export async function addCustomPodcast(phone, { title, artist = "", feedUrl }) {
+    if (!phone || !feedUrl) return null;
+    return updateUser(phone, (u) => {
+        if (!Array.isArray(u.custom_podcasts)) u.custom_podcasts = [];
+        const exists = u.custom_podcasts.some(p => p.feedUrl === feedUrl);
+        if (!exists) {
+            u.custom_podcasts.unshift({
+                title: (title || "Custom Podcast").trim(),
+                artist: (artist || "").trim(),
+                feedUrl: feedUrl.trim(),
+                addedAt: Date.now()
+            });
+            if (u.custom_podcasts.length > 25) u.custom_podcasts.pop();
+        }
+    });
+}
+
+export async function removeCustomPodcast(phone, index) {
+    return updateUser(phone, (u) => {
+        if (Array.isArray(u.custom_podcasts) && index >= 0 && index < u.custom_podcasts.length) {
+            u.custom_podcasts.splice(index, 1);
+        }
+    });
+}
+
+// Voice Notes
+export async function getVoiceNotes(phone) {
+    const user = await getUser(phone);
+    return user.voice_notes || [];
+}
+
+export async function addVoiceNote(phone, text) {
+    const clean = (text || "").trim();
+    if (!phone || !clean) return null;
+    return updateUser(phone, (u) => {
+        if (!Array.isArray(u.voice_notes)) u.voice_notes = [];
+        u.voice_notes.unshift({
+            text: clean,
+            createdAt: Date.now()
+        });
+        if (u.voice_notes.length > 30) u.voice_notes.pop();
+    });
+}
+
+export async function deleteVoiceNote(phone, index) {
+    return updateUser(phone, (u) => {
+        if (Array.isArray(u.voice_notes) && index >= 0 && index < u.voice_notes.length) {
+            u.voice_notes.splice(index, 1);
+        }
     });
 }
 

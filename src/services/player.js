@@ -7,7 +7,7 @@ import twilio from "twilio";
 import { CONFIG } from "../config.js";
 import { gatherPlayOrSay, playMessage, getUserTtsOptions } from "./tts.js";
 import { resolveDirectAudioUrl } from "./podcasts.js";
-import { saveLikedSong, addToPlaylist, getUser } from "../db.js";
+import { saveLikedSong, addToPlaylist, getUser, savePodcastProgress, clearPodcastProgress } from "../db.js";
 import { recordFailure, trackOutboundBytes } from "./logger.js";
 
 const VoiceResponse = twilio.twiml.VoiceResponse;
@@ -290,10 +290,33 @@ export function getPlayerSession(callSid) {
             playlist: null,
             lastChunkCapped: false,
             lastChunkStartOffset: 0,
-            lastChunkDuration: PODCAST_COLD_CHUNK_SECONDS
+            lastChunkDuration: PODCAST_COLD_CHUNK_SECONDS,
+            episodeKey: null,
+            podcastId: null,
+            podcastTitle: "",
+            feedUrl: ""
         });
     }
     return playerSessions.get(callSid);
+}
+
+export async function saveActivePodcastProgress(callSid, phone, explicitOffset = null) {
+    const session = playerSessions.get(callSid);
+    if (!session || session.type !== "podcast" || !session.episodeKey || !phone) return;
+    let offsetSec = explicitOffset;
+    if (offsetSec === null || offsetSec === undefined) {
+        const elapsed = !session.isPaused && session.startTime ? (Date.now() - session.startTime) / 1000 : 0;
+        offsetSec = Math.max(0, (session.offset || 0) + elapsed);
+    }
+    if (offsetSec >= 10) {
+        await savePodcastProgress(phone, session.episodeKey, offsetSec, {
+            title: session.title,
+            podcastTitle: session.podcastTitle,
+            audioUrl: session.fileUrl,
+            podcastId: session.podcastId,
+            feedUrl: session.feedUrl
+        });
+    }
 }
 
 /**
@@ -526,6 +549,17 @@ export async function handlePlayerPlay(req, res) {
 
     console.log(`[Player] ▶️ [Call: ${req.body.CallSid}] Playing: "${session.title || session.query}" from ${session.offset.toFixed(1)}s${session.type === "podcast" ? ` (dur=${session.lastChunkDuration}s)` : ""}`);
 
+    // Periodically persist podcast progress on chunks / seeks so even sudden hangups retain resume bookmark
+    if (session.type === "podcast" && session.episodeKey && req.body.From && offset >= 10) {
+        savePodcastProgress(req.body.From, session.episodeKey, offset, {
+            title: session.title,
+            podcastTitle: session.podcastTitle,
+            audioUrl: session.fileUrl,
+            podcastId: session.podcastId,
+            feedUrl: session.feedUrl
+        }).catch(() => {});
+    }
+
     const g = r.gather({
         input: "dtmf",
         numDigits: 1,
@@ -568,6 +602,22 @@ export async function handlePlayerAction(req, res) {
     if (!session.isPaused && session.startTime) {
         const elapsed = (Date.now() - session.startTime) / 1000;
         session.offset = Math.max(0, session.offset + elapsed);
+    }
+
+    if (session.type === "podcast" && session.episodeKey && req.body.From && ["*", "#", "5", "1", "3", "4", "6"].includes(key)) {
+        await savePodcastProgress(req.body.From, session.episodeKey, session.offset, {
+            title: session.title,
+            podcastTitle: session.podcastTitle,
+            audioUrl: session.fileUrl,
+            podcastId: session.podcastId,
+            feedUrl: session.feedUrl
+        });
+    }
+
+    if (key === "#") {
+        session.isPaused = true;
+        r.redirect(`${CONFIG.BASE_URL}/voice-command`);
+        return res.type("text/xml").send(r.toString());
     }
 
     if (key === "*") {
@@ -722,8 +772,11 @@ export async function handlePlayerPostFinish(req, res) {
             return res.type("text/xml").send(r.toString());
         }
 
-        // Podcast truly reached the end -> announce finished options once
+        // Podcast truly reached the end -> clear bookmark and announce finished options once
         if (!key && session.type === "podcast" && !req.query.afterPrompt) {
+            if (session.episodeKey && phone) {
+                clearPodcastProgress(phone, session.episodeKey).catch(() => {});
+            }
             const finishMsg = isEn ? "Finished. Press 8 to save, or Star for menu." : "ההשמעה הסתיימה. לחץ 8 לשמירה, או כוכבית לתפריט.";
             await gatherPlayOrSay(
                 r,

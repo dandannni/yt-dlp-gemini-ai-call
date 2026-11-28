@@ -159,6 +159,16 @@ function getAlbumSession(callSid) {
     return albumSessions.get(callSid);
 }
 
+export function openAlbumById(callSid, albumId) {
+    const selected = FEATURED_ALBUMS.find(a => a.id === albumId);
+    if (!selected) return null;
+    const session = getAlbumSession(callSid);
+    session.albumId = albumId;
+    session.tracks = [...selected.tracks];
+    session.trackIndex = 0;
+    return selected;
+}
+
 function startTrackPlayback(callSid, trackObj, r, playlistContext = null) {
     const title = typeof trackObj === "string" ? trackObj : trackObj.title;
     const file = typeof trackObj === "object" ? trackObj.file : null;
@@ -223,6 +233,11 @@ router.all("/select", async (req, res) => {
     const r = new VoiceResponse();
     const session = getAlbumSession(req.body.CallSid);
     const key = req.body.Digits;
+
+    if (key === "#") {
+        r.redirect(`${CONFIG.BASE_URL}/voice-command`);
+        return res.type("text/xml").send(r.toString());
+    }
 
     if (key === "*") {
         r.redirect(`${CONFIG.BASE_URL}/twiml`);
@@ -295,6 +310,11 @@ router.all("/action", async (req, res) => {
     const r = new VoiceResponse();
     const session = getAlbumSession(req.body.CallSid);
     const key = req.body.Digits;
+
+    if (key === "#") {
+        r.redirect(`${CONFIG.BASE_URL}/voice-command`);
+        return res.type("text/xml").send(r.toString());
+    }
 
     if (key === "*") {
         r.redirect(`${CONFIG.BASE_URL}/albums/menu`);

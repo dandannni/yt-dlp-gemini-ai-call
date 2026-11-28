@@ -312,12 +312,14 @@ export async function playMessage(r, text, userOptions = {}) {
 export async function warmupStaticPrompts() {
     console.log("[TTS] ⚡ Warming up static prompt audio cache with pure Node Edge TTS...");
     const englishPrompts = [
-        "Welcome to Voice OS. Press 1 for AI Assistant, 2 for Music, 3 for Podcasts, 4 for News, 7 for Featured Albums, or 0 for Settings.",
+        "Welcome to Voice OS. Press 1 for AI Assistant, 2 for Music, 3 for Podcasts, 4 for News, 7 for Featured Albums, 0 for Settings, or Pound anytime for voice commands.",
+        "Speak your command after the beep, then press pound.",
         "Featured Albums. Press 1 for Dua Lipa, 2 for Taylor Swift, 3 for Valhalla Calling, 4 for Alan Walker, 5 for Spotify Top Hits, 6 for Imagine Dragons, 7 for Ariana Grande, 8 for EDM and Pop Anthems, Star for main menu.",
         "Music Menu. Press 1 to search for a song, 2 for history, 3 for saved songs, 4 for playlists, 5 for search settings, Star for main menu.",
         "AI Assistant. Press 1 for a new chat, 2 to continue recent chat, 3 for saved chats, 4 for settings, Star for main menu.",
         "Settings: Press 1 for English voice, 2 for AI model, 3 for persona style, 4 for speech speed, 5 to change language, 6 for Hebrew voice, Star to return.",
-        "Podcasts. Press 1 for Osim Historia, 2 for Bizman Sheavadtem, 3 for Ehad Bayom, 4 for Osim Technologia, 5 for Hateshuva, 6 for Waveform MKBHD, Star for main menu.",
+        "Podcasts. Press 1 for Osim Historia, 2 for Bizman Sheavadtem, 3 for Ehad Bayom, 4 for Osim Technologia, 5 for Hateshuva, 6 for Waveform MKBHD, 7 for your saved shows, 8 to add a show by voice, or Star for main menu.",
+        "News Desk. Press 1 for Ynet Breaking, 2 for Tech News, 3 for Sports, 4 for World News, 5 for an AI 60-second summary, Star for main menu.",
         "Say the song name or artist after the beep, then press pound.",
         "Speak after the tone, then press pound when finished.",
         "Searching for your song now...",
@@ -333,12 +335,14 @@ export async function warmupStaticPrompts() {
     ];
 
     const hebrewPrompts = [
-        "שלום. 1 לשיחה עם בינה מלאכותית, 2 למוזיקה, 3 לפודקאסטים, 4 למבזקי חדשות, 7 לאלבומים ולהיטים מובילים, או 0 להגדרות.",
+        "שלום. 1 לשיחה עם בינה מלאכותית, 2 למוזיקה, 3 לפודקאסטים, 4 לחדשות, 7 לאלבומים ולהיטים מובילים, 0 להגדרות, או סולמית בכל שלב לפקודה קולית.",
+        "אמור את הבקשה שלך לאחר הצפצוף, ולחץ סולמית.",
         "אלבומים ולהיטים מובילים: 1 לדואה ליפה, 2 לטיילור סוויפט, 3 לואלהאלה קולינג, 4 לאלן ווקר, 5 ללהיטי ספוטיפיי, 6 לאימג'ין דראגונס, 7 לאריאנה גרנדה, 8 ללהיטי דאנס ופופ, כוכבית לתפריט הראשי.",
         "מוזיקה: 1 לחיפוש שיר, 2 להיסטוריה, 3 לשירים שמורים, 4 לפלייליסטים, 5 להגדרות, כוכבית לתפריט הראשי.",
         "שיחה עם בינה מלאכותית: 1 לשיחה חדשה, 2 להמשך שיחה מהיסטוריה, 3 לשיחות שמורות, 4 להגדרות, כוכבית לתפריט הראשי.",
         "הגדרות: 1 לקול בעברית, 2 לבחירת מודל בינה מלאכותית, 3 לסגנון שיחה, 4 לקצב דיבור, 5 להחלפת שפה, 6 לקול באנגלית, כוכבית לחזרה.",
-        "פודקאסטים: 1 לעושים היסטוריה, 2 לבזמן שעבדתם, 3 לאחד ביום, 4 לעושים טכנולוגיה, 5 לתשובה, 6 לפודקאסט וייבפורם של מרקז בראונלי, כוכבית לתפריט הראשי.",
+        "פודקאסטים: 1 לעושים היסטוריה, 2 לבזמן שעבדתם, 3 לאחד ביום, 4 לעושים טכנולוגיה, 5 לתשובה, 6 לפודקאסט מרקז בראונלי, 7 לתוכניות שמורות, 8 להוספת פודקאסט בקול, או כוכבית לתפריט הראשי.",
+        "חדשות: 1 למבזקי וויינט, 2 לטכנולוגיה וגיקטיים, 3 לספורט, 4 לחדשות עולם, 5 לסיכום חדשות מהיר של בינה מלאכותית, כוכבית לתפריט הראשי.",
         "אמור את שם השיר או האמן לאחר הצפצוף, ולחץ על סולמית.",
         "דבר לאחר הצפצוף, ולסיום לחץ על סולמית.",
         "מחפש את השיר כעת...",

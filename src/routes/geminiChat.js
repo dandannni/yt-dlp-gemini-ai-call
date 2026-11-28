@@ -30,7 +30,7 @@ const VoiceResponse = twilio.twiml.VoiceResponse;
 
 const chatSessions = new Map();
 
-function getChatSession(callSid) {
+export function getChatSession(callSid) {
     if (!chatSessions.has(callSid)) {
         chatSessions.set(callSid, {
             activeTurns: [],
@@ -83,6 +83,11 @@ router.all("/menu-action", async (req, res) => {
     const key = req.body.Digits;
 
     console.log(`[Chat] 🔘 [Call: ${req.body.CallSid}] Chat menu key: "${key}"`);
+
+    if (key === "#") {
+        r.redirect(`${CONFIG.BASE_URL}/voice-command`);
+        return res.type("text/xml").send(r.toString());
+    }
 
     if (key === "1") {
         // Start brand new chat via voice recording (Zero Twilio ASR cost)
@@ -429,6 +434,11 @@ router.all("/post-reply-action", async (req, res) => {
 
     console.log(`[Chat] 🔘 [Call: ${req.body.CallSid}] Post-reply action key: "${key}"`);
 
+    if (key === "#") {
+        r.redirect(`${CONFIG.BASE_URL}/voice-command`);
+        return res.type("text/xml").send(r.toString());
+    }
+
     if (key === "*") {
         r.redirect(`${CONFIG.BASE_URL}/chat/menu`);
         return res.type("text/xml").send(r.toString());
@@ -561,6 +571,11 @@ router.all("/saved-action", async (req, res) => {
     const key = req.body.Digits;
 
     const saved = user.saved_chats || [];
+
+    if (key === "#") {
+        r.redirect(`${CONFIG.BASE_URL}/voice-command`);
+        return res.type("text/xml").send(r.toString());
+    }
 
     if (key === "*") {
         r.redirect(`${CONFIG.BASE_URL}/chat/menu`);
@@ -703,6 +718,11 @@ router.all("/settings-action", async (req, res) => {
 
     console.log(`[Settings] 🔘 [Call: ${req.body.CallSid}] Settings key: "${key}"`);
 
+    if (key === "#") {
+        r.redirect(`${CONFIG.BASE_URL}/voice-command`);
+        return res.type("text/xml").send(r.toString());
+    }
+
     if (key === "1") {
         await handleVoiceToggle(caller, user, isEn, isEn ? "en" : "he", r);
         r.redirect(`${CONFIG.BASE_URL}/chat/settings`);
@@ -813,6 +833,11 @@ router.all("/models-action", async (req, res) => {
     const key = req.body.Digits;
 
     console.log(`[Settings] 🔘 [Call: ${req.body.CallSid}] Model selected key: "${key}"`);
+
+    if (key === "#") {
+        r.redirect(`${CONFIG.BASE_URL}/voice-command`);
+        return res.type("text/xml").send(r.toString());
+    }
 
     if (key === "*") {
         r.redirect(`${CONFIG.BASE_URL}/chat/settings`);

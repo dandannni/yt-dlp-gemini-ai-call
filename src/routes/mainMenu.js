@@ -27,8 +27,8 @@ router.all("/twiml", async (req, res) => {
     console.log(`[Menu] 📞 [Call: ${req.body.CallSid}] Main menu presented to ${caller} (Language: ${user.settings?.language || "en"})`);
 
     const menuPrompt = isEn
-        ? "Welcome to Voice OS. Press 1 for AI Assistant, 2 for Music, 3 for Podcasts, 4 for News, 7 for Featured Albums, or 0 for Settings."
-        : "שלום. 1 לשיחה עם בינה מלאכותית, 2 למוזיקה, 3 לפודקאסטים, 4 למבזקי חדשות, 7 לאלבומים ולהיטים מובילים, או 0 להגדרות.";
+        ? "Welcome to Voice OS. Press 1 for AI Assistant, 2 for Music, 3 for Podcasts, 4 for News, 7 for Featured Albums, 0 for Settings, or Pound anytime for voice commands."
+        : "שלום. 1 לשיחה עם בינה מלאכותית, 2 למוזיקה, 3 לפודקאסטים, 4 לחדשות, 7 לאלבומים ולהיטים מובילים, 0 להגדרות, או סולמית בכל שלב לפקודה קולית.";
 
     await gatherPlayOrSay(
         r,
@@ -71,6 +71,9 @@ router.all("/main-menu-router", async (req, res) => {
             break;
         case "0":
             r.redirect(`${CONFIG.BASE_URL}/chat/settings`);
+            break;
+        case "#":
+            r.redirect(`${CONFIG.BASE_URL}/voice-command`);
             break;
         default:
             r.redirect(`${CONFIG.BASE_URL}/twiml`);

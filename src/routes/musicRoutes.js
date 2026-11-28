@@ -74,6 +74,11 @@ router.all("/menu-action", async (req, res) => {
 
     console.log(`[Music] 🔘 [Call: ${req.body.CallSid}] Music menu key: "${key}"`);
 
+    if (key === "#") {
+        r.redirect(`${CONFIG.BASE_URL}/voice-command`);
+        return res.type("text/xml").send(r.toString());
+    }
+
     if (key === "1") {
         // Voice search via Twilio Record with # finish key and generous timeout so pauses aren't cut off
         const speakPrompt = isEn 
@@ -350,6 +355,11 @@ router.all("/browse-action", async (req, res) => {
     const key = req.body.Digits;
 
     console.log(`[Music] 🔘 [Call: ${req.body.CallSid}] Browse action key: "${key}"`);
+
+    if (key === "#") {
+        r.redirect(`${CONFIG.BASE_URL}/voice-command`);
+        return res.type("text/xml").send(r.toString());
+    }
 
     if (key === "*") {
         r.redirect(`${CONFIG.BASE_URL}/music/menu`);

@@ -17,21 +17,31 @@ Answer questions directly with facts only in 1-2 short sentences. No pleasantrie
 Match the user's language strictly.`
 };
 
-const ROUTER_PROMPT = `You are a smart voice routing engine. Listen to the audio. 
-1. If the user asks for a song, figure out the actual song name/artist (correcting slang or mispronunciations) and output intent 'music'.
-2. If the user asks for a PODCAST, a FULL SET, or a long mix, output intent 'music_long'.
-3. If they ask a question or want to talk, output intent 'chat'.
-CRITICAL: Extract the query in the EXACT language they used. If they speak Hebrew, output Hebrew text. Do not translate.`;
+const ROUTER_PROMPT = `You are a smart voice routing engine for a phone assistant. Listen to the audio carefully and pick the single best intent:
+1. 'music': Asking to play a specific song or track (extract actual song name/artist, correcting mispronunciations).
+2. 'music_long': Asking for a full DJ set, live concert, or long music mix.
+3. 'podcast': Asking for a podcast episode or show (e.g. "Play the latest Ehad Bayom", "Waveform MKBHD", "Osim Historia", "Resume my podcast", "Add Lex Fridman podcast"). Extract show name, or "resume" if resuming.
+4. 'album': Asking for a featured artist album/playlist (Dua Lipa, Taylor Swift, Valhalla Calling, Alan Walker, Spotify Top Hits, Imagine Dragons, Ariana Grande, EDM Anthems). Extract artist/album name.
+5. 'news': Asking to hear the news (breaking news, Ynet, tech/Geektime, sports, world news/BBC, or 60-second news summary). Set query to what they want ("tech", "sports", "world", "summary", or "breaking").
+6. 'briefing': Asking for a morning/daily briefing combining news, updates, and notes.
+7. 'notes': Asking to save, add, read, or check a voice note / reminder (set query to the note text to save, or "read" if listing notes).
+8. 'settings': Asking to open settings or change language/voice/speed/model (e.g. "switch to Hebrew", "open settings", "use Jenny", "faster").
+9. 'chat': Any general question, conversation, or info request.
+CRITICAL: Extract query in the EXACT language spoken for music/chat/notes (do not translate songs/questions).`;
 
 const ROUTER_TOOL = {
     functionDeclarations: [{
         name: "route_request",
-        description: "Routes user request.",
+        description: "Routes caller voice command to the matching phone system feature.",
         parameters: {
             type: "OBJECT",
             properties: {
-                intent: { type: "STRING", description: "'music', 'music_long', or 'chat'" },
-                query: { type: "STRING", description: "Song name or chat question." }
+                intent: {
+                    type: "STRING",
+                    description: "One of: 'music', 'music_long', 'podcast', 'album', 'news', 'briefing', 'notes', 'settings', or 'chat'"
+                },
+                query: { type: "STRING", description: "Extracted song, podcast name, news topic, album, note text/action, setting request, or chat question." },
+                action: { type: "STRING", description: "Optional sub-action e.g. 'read', 'add', 'resume', 'breaking', 'tech', 'sports', 'world', 'summary', 'he', 'en'." }
             },
             required: ["intent", "query"]
         }
@@ -294,4 +304,38 @@ export async function summarizeChatSoFar(phone) {
         }
     }
     return isEn ? "Could not generate summary." : "לא הצלחתי לסכם כרגע.";
+}
+
+/**
+ * Generates a spoken 45-60s AI summary across multiple news sections (and optional briefing items)
+ */
+export async function summarizeNewsBriefing(headlinesText, lang = "en", preferredModel = "gemini-2.5-flash", extraContext = "") {
+    const isEn = lang !== "he";
+    if (!headlinesText || CONFIG.GEMINI_KEYS.length === 0) {
+        return isEn ? "Could not generate the news summary right now." : "לא הצלחתי להכין סיכום חדשות כרגע.";
+    }
+
+    const cleanPreferred = (preferredModel && !preferredModel.includes("1.5")) ? preferredModel : "gemini-2.5-flash";
+    const modelsToTry = [cleanPreferred, "gemini-2.5-flash", "gemini-2.0-flash"].filter((m, idx, arr) => !m.includes("1.5") && arr.indexOf(m) === idx);
+
+    const prompt = isEn
+        ? `You are a friendly radio news anchor on a phone call. Turn these live headlines${extraContext ? " and personal notes" : ""} into a natural, cohesive 45-to-60-second spoken briefing (about 120 to 150 words). Speak clearly, use smooth transitions, and do not output markdown, bullet points, asterisks, or URLs.\n\nHeadlines:\n${headlinesText}${extraContext ? `\n\nPersonal Context:\n${extraContext}` : ""}`
+        : `אתה מגיש חדשות ידידותי בשיחת טלפון. הפוך את הכותרות הבאות${extraContext ? " ואת התזכורות האישיות" : ""} למבזק סיכום טבעי, זורם וקצבי של כ-45 עד 60 שניות בעברית (כ-110 עד 140 מילים). אל תכלול סימני כוכבית, רשימות או קישורים.\n\nכותרות:\n${headlinesText}${extraContext ? `\n\nתזכורות ופרטים אישיים:\n${extraContext}` : ""}`;
+
+    for (const modelName of modelsToTry) {
+        for (const key of CONFIG.GEMINI_KEYS) {
+            const genAI = new GoogleGenerativeAI(key);
+            try {
+                const model = genAI.getGenerativeModel({ model: modelName }, { apiVersion: "v1beta" });
+                const result = await model.generateContent(prompt);
+                const text = result.response.text()?.replace(/[*_#`•\-]+/g, " ").replace(/\s+/g, " ").trim();
+                if (text && text.length > 20) {
+                    return text;
+                }
+            } catch (e) {
+                continue;
+            }
+        }
+    }
+    return isEn ? "Could not generate the news summary right now." : "לא הצלחתי להכין סיכום חדשות כרגע.";
 }

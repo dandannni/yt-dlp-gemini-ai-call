@@ -19,7 +19,8 @@ import {
     handlePlayerVolume,
     handlePlayerSave,
     handlePlayerPostFinish,
-    verifyStreamToken
+    verifyStreamToken,
+    saveActivePodcastProgress
 } from "./src/services/player.js";
 
 // Route Modules
@@ -29,6 +30,7 @@ import musicRoutes from "./src/routes/musicRoutes.js";
 import albumRoutes from "./src/routes/albumRoutes.js";
 import podcastRoutes from "./src/routes/podcastRoutes.js";
 import newsRoutes from "./src/routes/newsRoutes.js";
+import voiceCommandRoutes from "./src/routes/voiceCommandRoutes.js";
 
 const app = express();
 app.use(express.urlencoded({ extended: false }));
@@ -247,12 +249,21 @@ app.all("/player-post-finish", handlePlayerPostFinish);
 // ------------------------------------------------------------------------------
 // Mount Modular IVR Subsystems
 // ------------------------------------------------------------------------------
-app.use("/", mainMenuRoutes);         // /twiml, /main-menu-router
-app.use("/chat", geminiChatRoutes);   // /chat/menu, /chat/process-speech, /chat/settings...
-app.use("/music", musicRoutes);       // /music/menu, /music/process-search, /music/browse...
-app.use("/albums", albumRoutes);     // /albums/menu, /albums/select, /albums/browse...
-app.use("/podcasts", podcastRoutes); // /podcasts/menu, /podcasts/browse...
-app.use("/news", newsRoutes);         // /news/menu, /news/read, /news/action...
+app.use("/", mainMenuRoutes);              // /twiml, /main-menu-router
+app.use("/chat", geminiChatRoutes);        // /chat/menu, /chat/process-speech, /chat/settings...
+app.use("/music", musicRoutes);            // /music/menu, /music/process-search, /music/browse...
+app.use("/albums", albumRoutes);          // /albums/menu, /albums/select, /albums/browse...
+app.use("/podcasts", podcastRoutes);      // /podcasts/menu, /podcasts/browse...
+app.use("/news", newsRoutes);              // /news/menu, /news/read, /news/action...
+app.use("/voice-command", voiceCommandRoutes); // #, universal voice command shortcut & notes
+
+// Twilio Call Status Callback (saves podcast progress automatically if caller hangs up mid-episode)
+app.all("/call-status", async (req, res) => {
+    try {
+        await saveActivePodcastProgress(req.body?.CallSid, req.body?.From);
+    } catch (_) {}
+    res.status(200).send("OK");
+});
 
 // Global Star (*) fallback redirect
 app.all("/interrupt-router", (req, res) => {
