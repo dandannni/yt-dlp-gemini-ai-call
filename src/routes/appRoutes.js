@@ -2,6 +2,8 @@ import express from "express";
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
+import net from "node:net";
+import { Readable } from "node:stream";
 import { spawn } from "node:child_process";
 import { CONFIG, normalizePhone } from "../config.js";
 import {
@@ -13,8 +15,21 @@ import {
     isWhatsNewEnabled,
     setWhatsNewEnabled,
     setUserPinHash,
+    saveChatHistory,
     clearChatHistory,
+    saveCurrentChatAsBookmark,
     deleteSavedChatByIdOrIndex,
+    updateUserSettings,
+    saveMusicHistory,
+    saveLikedSong,
+    removeLikedSong,
+    addToPlaylist,
+    removeSongFromPlaylist,
+    addCustomPodcast,
+    removeCustomPodcast,
+    savePodcastProgress,
+    clearPodcastProgress,
+    getProgressSeconds,
     getVoiceNotes,
     addVoiceNote,
     editVoiceNote,
@@ -27,6 +42,23 @@ import {
     openTrackPreviewStream
 } from "../db.js";
 import { getFailureSummary, trackOutboundBytes } from "../services/logger.js";
+import {
+    chatWithGemini,
+    summarizeChatSoFar,
+    AVAILABLE_MODELS
+} from "../services/gemini.js";
+import {
+    PODCAST_CATALOG,
+    getPodcastEpisodes,
+    getPodcastEpisodesByFeedUrl,
+    searchITunesPodcasts,
+    resolveDirectAudioUrl
+} from "../services/podcasts.js";
+import {
+    searchSoundCloudTracks,
+    resolveSoundCloudAudio
+} from "../services/music.js";
+import { VOICES } from "../services/tts.js";
 import {
     appMiddleware,
     checkLoginRateLimit,
@@ -137,6 +169,87 @@ function runSerializedTranscode(task) {
     return next;
 }
 
+function isPrivateIpLiteral(ip) {
+    const clean = String(ip || "").replace(/^\[|\]$/g, "").toLowerCase();
+    if (!clean) return true;
+    if (clean.startsWith("::ffff:")) {
+        return isPrivateIpLiteral(clean.slice(7));
+    }
+    const kind = net.isIP(clean);
+    if (kind === 4) {
+        const parts = clean.split(".").map(Number);
+        if (parts.length !== 4 || parts.some(Number.isNaN)) return true;
+        const [a, b] = parts;
+        if (a === 0 || a === 10 || a === 127) return true;
+        if (a === 169 && b === 254) return true;
+        if (a === 172 && b >= 16 && b <= 31) return true;
+        if (a === 192 && b === 168) return true;
+        if (a === 100 && b >= 64 && b <= 127) return true;
+        return false;
+    }
+    if (kind === 6) {
+        if (clean === "::1" || clean === "::") return true;
+        if (clean.startsWith("fe80:") || clean.startsWith("fc") || clean.startsWith("fd")) return true;
+        return false;
+    }
+    return false;
+}
+
+function isSafeExternalUrl(raw) {
+    try {
+        const u = new URL(String(raw || "").trim());
+        if (u.protocol !== "http:" && u.protocol !== "https:") return false;
+        const host = u.hostname.toLowerCase();
+        if (!host || host === "localhost" || host.endsWith(".local") || host.endsWith(".internal") || host.endsWith(".localhost")) {
+            return false;
+        }
+        if (net.isIP(host.replace(/^\[|\]$/g, ""))) {
+            return !isPrivateIpLiteral(host);
+        }
+        return true;
+    } catch (_) {
+        return false;
+    }
+}
+
+function isAllowedSoundCloudHost(raw) {
+    if (!isSafeExternalUrl(raw)) return false;
+    try {
+        const host = new URL(raw).hostname.toLowerCase();
+        return host === "soundcloud.com"
+            || host.endsWith(".soundcloud.com")
+            || host.endsWith(".sndcdn.com")
+            || host === "sndcdn.com";
+    } catch (_) {
+        return false;
+    }
+}
+
+function buildLastConversation(user) {
+    if (Array.isArray(user?.chat_history) && user.chat_history.length > 0) {
+        return {
+            source: "live",
+            id: null,
+            title: "Latest Active Conversation",
+            saved_at: user.updated_at || null,
+            turnCount: user.chat_history.length,
+            turns: user.chat_history
+        };
+    }
+    if (Array.isArray(user?.saved_chats) && user.saved_chats.length > 0) {
+        const latest = user.saved_chats[0];
+        return {
+            source: "saved",
+            id: latest.id || null,
+            title: latest.title || "Saved Conversation",
+            saved_at: latest.saved_at || null,
+            turnCount: Array.isArray(latest.turns) ? latest.turns.length : 0,
+            turns: latest.turns || []
+        };
+    }
+    return null;
+}
+
 // ------------------------------------------------------------------------------
 // Static Mobile Dashboard HTML (explicitly avoids exposing public/tracks/)
 // ------------------------------------------------------------------------------
@@ -151,7 +264,7 @@ router.get("/", asyncHandler(async (req, res) => {
     }
     const htmlBuf = fs.readFileSync(APP_HTML_PATH);
     res.setHeader("Content-Type", "text/html; charset=utf-8");
-    res.setHeader("Cache-Control", "private, max-age=300");
+    res.setHeader("Cache-Control", "private, no-cache");
     res.setHeader("ETag", etag);
     trackOutboundBytes(htmlBuf.length);
     res.send(htmlBuf);
@@ -226,6 +339,7 @@ router.get("/api/status", appMiddleware, asyncHandler(async (req, res) => {
     const targetPhone = resolveTargetPhone(req);
     const user = await getUser(targetPhone);
     const summary = getFailureSummary(100);
+    const mem = process.memoryUsage();
     res.json({
         status: "ok",
         version: "10.1.0",
@@ -234,14 +348,28 @@ router.get("/api/status", appMiddleware, asyncHandler(async (req, res) => {
         whatsNewEnabled: isWhatsNewEnabled(),
         callers: getVerifiedCallers(),
         ...summary,
+        runtime: {
+            nodeVersion: process.version,
+            platform: process.platform,
+            uptimeSeconds: Math.round(process.uptime()),
+            memoryRssMB: Number((mem.rss / (1024 * 1024)).toFixed(1)),
+            heapUsedMB: Number((mem.heapUsed / (1024 * 1024)).toFixed(1)),
+            geminiKeysCount: CONFIG.GEMINI_KEYS.length,
+            twilioConfigured: Boolean(CONFIG.TWILIO_ACCOUNT_SID && CONFIG.TWILIO_AUTH_TOKEN)
+        },
         userSummary: {
             phone: targetPhone,
             language: user.settings?.language || "en",
+            settings: user.settings || {},
             last_podcast: user.last_podcast || null,
+            last_conversation: buildLastConversation(user),
             notesCount: Array.isArray(user.voice_notes) ? user.voice_notes.length : 0,
             savedChatsCount: Array.isArray(user.saved_chats) ? user.saved_chats.length : 0,
             chatTurnsCount: Array.isArray(user.chat_history) ? user.chat_history.length : 0,
-            customPodcastsCount: Array.isArray(user.custom_podcasts) ? user.custom_podcasts.length : 0
+            customPodcastsCount: Array.isArray(user.custom_podcasts) ? user.custom_podcasts.length : 0,
+            likesCount: Array.isArray(user.likes) ? user.likes.length : 0,
+            musicHistoryCount: Array.isArray(user.music_history) ? user.music_history.length : 0,
+            playlistsCount: user.playlists ? Object.keys(user.playlists).length : 0
         }
     });
 }));
@@ -333,7 +461,141 @@ router.get("/api/chats", appMiddleware, asyncHandler(async (req, res) => {
     res.json({
         phone,
         chat_history: user.chat_history || [],
-        saved_chats: user.saved_chats || []
+        saved_chats: user.saved_chats || [],
+        last_conversation: buildLastConversation(user),
+        settings: user.settings || {},
+        availableModels: AVAILABLE_MODELS,
+        voices: VOICES,
+        keysConfigured: CONFIG.GEMINI_KEYS.length
+    });
+}));
+
+router.get("/api/chat", appMiddleware, asyncHandler(async (req, res) => {
+    const phone = resolveTargetPhone(req);
+    const user = await getUser(phone);
+    res.json({
+        phone,
+        chat_history: user.chat_history || [],
+        saved_chats: user.saved_chats || [],
+        last_conversation: buildLastConversation(user),
+        settings: user.settings || {},
+        availableModels: AVAILABLE_MODELS,
+        voices: VOICES,
+        keysConfigured: CONFIG.GEMINI_KEYS.length
+    });
+}));
+
+router.post("/api/chat", appMiddleware, asyncHandler(async (req, res) => {
+    const phone = resolveTargetPhone(req);
+    const message = String(req.body?.message || "").trim();
+    if (!message) {
+        return res.status(400).json({ error: "Message cannot be empty" });
+    }
+    if (message.length > 2000) {
+        return res.status(400).json({ error: "Message exceeds 2000 character limit" });
+    }
+    const result = await chatWithGemini(phone, message, null, { webMode: true });
+    const user = await getUser(phone);
+    res.json({
+        ...result,
+        phone,
+        chat_history: user.chat_history || [],
+        last_conversation: buildLastConversation(user)
+    });
+}));
+
+router.post("/api/chat/save", appMiddleware, asyncHandler(async (req, res) => {
+    const phone = resolveTargetPhone(req);
+    const userBefore = await getUser(phone);
+    if (!userBefore.chat_history || userBefore.chat_history.length === 0) {
+        return res.status(400).json({ error: "No active conversation turns to save" });
+    }
+    const title = String(req.body?.title || "").trim().slice(0, 60);
+    const updated = await saveCurrentChatAsBookmark(phone, title || undefined);
+    res.json({
+        ok: true,
+        phone,
+        saved_chats: updated.saved_chats || [],
+        last_conversation: buildLastConversation(updated)
+    });
+}));
+
+router.post("/api/chat/summarize", appMiddleware, asyncHandler(async (req, res) => {
+    const phone = resolveTargetPhone(req);
+    const summary = await summarizeChatSoFar(phone);
+    res.json({ phone, summary });
+}));
+
+router.post("/api/chat/resume", appMiddleware, asyncHandler(async (req, res) => {
+    const phone = resolveTargetPhone(req);
+    const user = await getUser(phone);
+    const saved = user.saved_chats || [];
+    const idOrIndex = req.body?.id ?? req.body?.index;
+    let target = null;
+    if (idOrIndex !== undefined && idOrIndex !== null && String(idOrIndex).trim() !== "") {
+        const str = String(idOrIndex).trim();
+        target = saved.find(c => String(c.id) === str)
+            || (/^\d+$/.test(str) ? saved[parseInt(str, 10)] : null);
+    } else if (saved.length > 0) {
+        target = saved[0];
+    }
+    if (!target || !Array.isArray(target.turns) || target.turns.length === 0) {
+        return res.status(404).json({ error: "Saved conversation not found" });
+    }
+    await clearChatHistory(phone);
+    for (const t of target.turns.slice(-16)) {
+        const text = (t.parts || []).map(p => p.text || "").join("\n").trim();
+        if (text) await saveChatHistory(phone, t.role, text);
+    }
+    const refreshed = await getUser(phone);
+    res.json({
+        ok: true,
+        phone,
+        title: target.title || "Saved Conversation",
+        chat_history: refreshed.chat_history || [],
+        last_conversation: buildLastConversation(refreshed)
+    });
+}));
+
+router.patch("/api/settings/ai", appMiddleware, asyncHandler(async (req, res) => {
+    const phone = resolveTargetPhone(req);
+    const patch = {};
+    const b = req.body || {};
+    if (b.language === "en" || b.language === "he") patch.language = b.language;
+    if (b.model && AVAILABLE_MODELS.some(m => m.id === b.model)) patch.model = b.model;
+    if (["default", "tutor", "brief"].includes(b.system_prompt_preset)) {
+        patch.system_prompt_preset = b.system_prompt_preset;
+    }
+    const allowedEnVoices = Object.values(VOICES.ENGLISH);
+    const allowedHeVoices = Object.values(VOICES.HEBREW);
+    if (b.english_voice && allowedEnVoices.includes(b.english_voice)) {
+        patch.english_voice = b.english_voice;
+    }
+    if (b.hebrew_voice && allowedHeVoices.includes(b.hebrew_voice)) {
+        patch.hebrew_voice = b.hebrew_voice;
+    }
+    if (b.podcast_speed !== undefined) {
+        const spd = Number(b.podcast_speed);
+        if ([1, 1.25, 1.5, 2].includes(spd)) patch.podcast_speed = spd;
+    }
+    if (b.tts_speed && ["-20%", "-10%", "+0%", "+10%", "+20%", "+30%"].includes(b.tts_speed)) {
+        patch.tts_speed = b.tts_speed;
+    }
+    if (Object.keys(patch).length === 0) {
+        return res.status(400).json({ error: "No valid settings fields provided" });
+    }
+    const updated = await updateUserSettings(phone, patch);
+    res.json({ ok: true, phone, settings: updated.settings || {} });
+}));
+
+router.get("/api/library", appMiddleware, asyncHandler(async (req, res) => {
+    const phone = resolveTargetPhone(req);
+    const user = await getUser(phone);
+    res.json({
+        phone,
+        likes: user.likes || [],
+        playlists: user.playlists || {},
+        music_history: user.music_history || []
     });
 }));
 
@@ -513,6 +775,274 @@ router.get("/api/tracks/:filename/preview", appMiddleware, asyncHandler(async (r
     req.on("close", () => stream.destroy());
     stream.on("error", () => { if (!res.writableEnded) res.end(); });
     stream.pipe(res);
+}));
+
+// ------------------------------------------------------------------------------
+// Podcasts Browser, Playback Resolution, Resume Sync & iTunes Discovery
+// ------------------------------------------------------------------------------
+router.get("/api/podcasts/catalog", appMiddleware, asyncHandler(async (req, res) => {
+    const phone = resolveTargetPhone(req);
+    const user = await getUser(phone);
+    res.json({
+        phone,
+        builtIn: PODCAST_CATALOG,
+        custom: user.custom_podcasts || [],
+        last_podcast: user.last_podcast || null,
+        podcast_progress: user.podcast_progress || {},
+        podcast_speed: user.settings?.podcast_speed || 1.0
+    });
+}));
+
+router.get("/api/podcasts/episodes", appMiddleware, asyncHandler(async (req, res) => {
+    const phone = resolveTargetPhone(req);
+    const user = await getUser(phone);
+    const id = req.query?.id;
+    const feedUrl = req.query?.feedUrl;
+    let rawEpisodes = [];
+
+    if (id !== undefined && String(id).trim() !== "") {
+        rawEpisodes = await getPodcastEpisodes(id);
+    } else if (feedUrl) {
+        if (!isSafeExternalUrl(feedUrl)) {
+            return res.status(400).json({ error: "Invalid or blocked podcast feed URL" });
+        }
+        rawEpisodes = await getPodcastEpisodesByFeedUrl(String(feedUrl), String(req.query?.title || "Podcast"));
+    } else {
+        return res.status(400).json({ error: "Provide podcast id or feedUrl" });
+    }
+
+    const progressMap = user.podcast_progress || {};
+    const episodes = rawEpisodes.map(ep => ({
+        ...ep,
+        savedOffset: getProgressSeconds(progressMap[ep.guid])
+    }));
+    res.json({ phone, episodes });
+}));
+
+router.get("/api/podcasts/search", appMiddleware, asyncHandler(async (req, res) => {
+    const q = String(req.query?.q || "").trim();
+    if (!q) return res.status(400).json({ error: "Missing search query" });
+    const results = await searchITunesPodcasts(q, 8);
+    res.json({ query: q, results });
+}));
+
+router.post("/api/podcasts/subscribe", appMiddleware, asyncHandler(async (req, res) => {
+    const phone = resolveTargetPhone(req);
+    const title = String(req.body?.title || "").trim();
+    const artist = String(req.body?.artist || "").trim();
+    const feedUrl = String(req.body?.feedUrl || "").trim();
+    if (!title || !isSafeExternalUrl(feedUrl)) {
+        return res.status(400).json({ error: "Valid podcast title and feedUrl required" });
+    }
+    const updated = await addCustomPodcast(phone, { title, artist, feedUrl });
+    res.json({ ok: true, custom: updated?.custom_podcasts || [] });
+}));
+
+router.delete("/api/podcasts/subscribe", appMiddleware, asyncHandler(async (req, res) => {
+    const phone = resolveTargetPhone(req);
+    const index = Number(req.body?.index ?? req.query?.index);
+    const updated = await removeCustomPodcast(phone, index);
+    res.json({ ok: true, custom: updated?.custom_podcasts || [] });
+}));
+
+router.post("/api/podcasts/resolve", appMiddleware, asyncHandler(async (req, res) => {
+    const audioUrl = String(req.body?.audioUrl || "").trim();
+    if (!isSafeExternalUrl(audioUrl)) {
+        return res.status(400).json({ error: "Invalid audioUrl" });
+    }
+    const directUrl = await resolveDirectAudioUrl(audioUrl);
+    res.json({
+        directUrl,
+        proxyUrl: `/app/api/podcasts/stream?url=${encodeURIComponent(directUrl)}`
+    });
+}));
+
+router.post("/api/podcasts/progress", appMiddleware, asyncHandler(async (req, res) => {
+    const phone = resolveTargetPhone(req);
+    const { episodeKey, offsetSeconds, title, podcastTitle, audioUrl, podcastId, feedUrl, completed } = req.body || {};
+    if (!episodeKey) return res.status(400).json({ error: "Missing episodeKey" });
+    let user;
+    if (completed) {
+        user = await clearPodcastProgress(phone, String(episodeKey));
+    } else {
+        user = await savePodcastProgress(phone, String(episodeKey), Number(offsetSeconds) || 0, {
+            title,
+            podcastTitle,
+            audioUrl,
+            podcastId,
+            feedUrl
+        });
+    }
+    if (!user) user = await getUser(phone);
+    res.json({
+        ok: true,
+        last_podcast: user.last_podcast || null,
+        podcast_progress: user.podcast_progress || {}
+    });
+}));
+
+// Fallback HTTP Range proxy for podcast hosts with mixed-content or hotlink blocks (capped 1 MB per chunk)
+router.get("/api/podcasts/stream", appMiddleware, asyncHandler(async (req, res) => {
+    const targetUrl = String(req.query?.url || "").trim();
+    if (!isSafeExternalUrl(targetUrl)) {
+        return res.status(400).json({ error: "Invalid or blocked stream URL" });
+    }
+    const headers = {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+    };
+    if (req.headers.range) {
+        const m = /^bytes=(\d+)-(\d*)$/i.exec(req.headers.range.trim());
+        if (m) {
+            const start = parseInt(m[1], 10);
+            const maxChunkEnd = start + (1024 * 1024) - 1;
+            const reqEnd = m[2] ? Math.min(parseInt(m[2], 10), maxChunkEnd) : maxChunkEnd;
+            headers.Range = `bytes=${start}-${Math.max(start, reqEnd)}`;
+        }
+    } else {
+        headers.Range = "bytes=0-1048575";
+    }
+
+    const ctrl = new AbortController();
+    req.on("close", () => { try { ctrl.abort(); } catch (_) {} });
+    const upstream = await fetch(targetUrl, {
+        headers,
+        redirect: "follow",
+        signal: ctrl.signal
+    });
+    if (!upstream.ok && upstream.status !== 206) {
+        return res.status(502).json({ error: `Upstream audio returned HTTP ${upstream.status}` });
+    }
+    const outHeaders = {
+        "Content-Type": upstream.headers.get("content-type") || "audio/mpeg",
+        "Accept-Ranges": upstream.headers.get("accept-ranges") || "bytes",
+        "Cache-Control": "private, max-age=120"
+    };
+    const cr = upstream.headers.get("content-range");
+    const cl = upstream.headers.get("content-length");
+    if (cr) outHeaders["Content-Range"] = cr;
+    if (cl) outHeaders["Content-Length"] = cl;
+    res.writeHead(upstream.status === 206 ? 206 : 200, outHeaders);
+
+    if (!upstream.body) return res.end();
+    const nodeStream = Readable.fromWeb(upstream.body);
+    nodeStream.on("data", (chunk) => trackOutboundBytes(chunk.length));
+    nodeStream.on("error", () => { if (!res.writableEnded) res.end(); });
+    req.on("close", () => nodeStream.destroy());
+    nodeStream.pipe(res);
+}));
+
+// ------------------------------------------------------------------------------
+// SoundCloud Search, Resolution, Likes & Playlists
+// ------------------------------------------------------------------------------
+router.get("/api/music/soundcloud/search", appMiddleware, asyncHandler(async (req, res) => {
+    const phone = resolveTargetPhone(req);
+    const q = String(req.query?.q || "").trim();
+    if (!q) return res.status(400).json({ error: "Missing SoundCloud search query" });
+    const [results, user] = await Promise.all([
+        searchSoundCloudTracks(q, 6),
+        getUser(phone)
+    ]);
+    res.json({
+        query: q,
+        results,
+        likes: user.likes || [],
+        music_history: user.music_history || [],
+        playlists: Object.keys(user.playlists || {})
+    });
+}));
+
+router.post("/api/music/soundcloud/resolve", appMiddleware, asyncHandler(async (req, res) => {
+    const phone = resolveTargetPhone(req);
+    const rawUrl = String(req.body?.url || "").trim();
+    const rawTitle = String(req.body?.title || "").trim();
+    if (rawUrl && !isAllowedSoundCloudHost(rawUrl)) {
+        return res.status(400).json({ error: "Only SoundCloud URLs are allowed" });
+    }
+    if (!rawUrl && !rawTitle) {
+        return res.status(400).json({ error: "Provide SoundCloud track URL or title" });
+    }
+    const resolved = await resolveSoundCloudAudio(rawUrl || rawTitle);
+    await saveMusicHistory(phone, resolved.title || rawTitle || rawUrl);
+    res.json({
+        ...resolved,
+        fallbackProxyUrl: `/app/api/music/soundcloud/stream?url=${encodeURIComponent(resolved.webpageUrl || resolved.streamUrl)}`
+    });
+}));
+
+// FFmpeg 64kbps mono fallback stream for HLS-only SoundCloud tracks on Chrome/Android (capped at 240s)
+router.get("/api/music/soundcloud/stream", appMiddleware, asyncHandler(async (req, res) => {
+    const targetUrl = String(req.query?.url || "").trim();
+    if (!isAllowedSoundCloudHost(targetUrl)) {
+        return res.status(400).json({ error: "Invalid SoundCloud URL" });
+    }
+    const resolved = targetUrl.includes("sndcdn.com")
+        ? { streamUrl: targetUrl }
+        : await resolveSoundCloudAudio(targetUrl);
+
+    if (!isAllowedSoundCloudHost(resolved.streamUrl)) {
+        return res.status(400).json({ error: "Resolved stream host is not allowed" });
+    }
+
+    res.writeHead(200, {
+        "Content-Type": "audio/mpeg",
+        "Cache-Control": "no-store",
+        "Transfer-Encoding": "chunked"
+    });
+
+    const ff = spawn("ffmpeg", [
+        "-y",
+        "-i", resolved.streamUrl,
+        "-vn",
+        "-t", "240",
+        "-ac", "1",
+        "-ar", "22050",
+        "-c:a", "libmp3lame",
+        "-b:a", "64k",
+        "-f", "mp3",
+        "pipe:1"
+    ], { stdio: ["ignore", "pipe", "ignore"] });
+
+    req.on("close", () => { try { ff.kill("SIGKILL"); } catch (_) {} });
+    ff.stdout.on("data", (chunk) => {
+        trackOutboundBytes(chunk.length);
+        if (!res.writableEnded) res.write(chunk);
+    });
+    ff.on("close", () => { if (!res.writableEnded) res.end(); });
+    ff.on("error", () => { if (!res.writableEnded) res.end(); });
+}));
+
+router.post("/api/music/like", appMiddleware, asyncHandler(async (req, res) => {
+    const phone = resolveTargetPhone(req);
+    const title = String(req.body?.title || "").trim();
+    if (!title) return res.status(400).json({ error: "Missing song title" });
+    const user = await saveLikedSong(phone, title);
+    res.json({ ok: true, likes: user.likes || [] });
+}));
+
+router.delete("/api/music/like", appMiddleware, asyncHandler(async (req, res) => {
+    const phone = resolveTargetPhone(req);
+    const title = String(req.body?.title ?? req.query?.title ?? "").trim();
+    if (!title) return res.status(400).json({ error: "Missing song title" });
+    const user = await removeLikedSong(phone, title);
+    res.json({ ok: true, likes: user.likes || [] });
+}));
+
+router.post("/api/music/playlist", appMiddleware, asyncHandler(async (req, res) => {
+    const phone = resolveTargetPhone(req);
+    const playlistName = String(req.body?.playlistName || "Favorites").trim();
+    const title = String(req.body?.title || "").trim();
+    if (!playlistName || !title) return res.status(400).json({ error: "Missing playlistName or title" });
+    const user = await addToPlaylist(phone, playlistName, title);
+    res.json({ ok: true, playlists: user.playlists || {} });
+}));
+
+router.delete("/api/music/playlist", appMiddleware, asyncHandler(async (req, res) => {
+    const phone = resolveTargetPhone(req);
+    const playlistName = String(req.body?.playlistName ?? req.query?.playlistName ?? "").trim();
+    const title = String(req.body?.title ?? req.query?.title ?? "").trim();
+    if (!playlistName || !title) return res.status(400).json({ error: "Missing playlistName or title" });
+    const user = await removeSongFromPlaylist(phone, playlistName, title);
+    res.json({ ok: true, playlists: user.playlists || {} });
 }));
 
 // Router-scoped JSON error handler (prevents leaking into Twilio TwiML error handler)

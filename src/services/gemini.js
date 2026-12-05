@@ -218,13 +218,25 @@ export async function analyzeAudioIntent(base64Audio, preferredModel = "gemini-2
  * Conversational Chat with Gemini (with Google Search Grounding & Persistent History)
  * Rotates across all 3 configured Gemini API keys with multi-model fallback on 429
  */
-export async function chatWithGemini(phone, userInputText, customHistory = null) {
+export async function chatWithGemini(phone, userInputText, customHistory = null, options = {}) {
     const user = await getUser(phone);
     const isEn = user.settings?.language !== "he";
     const presetKey = user.settings?.system_prompt_preset || "default";
-    const systemPrompt = SYSTEM_PRESETS[presetKey] || SYSTEM_PRESETS.default;
+    const basePrompt = SYSTEM_PRESETS[presetKey] || SYSTEM_PRESETS.default;
+    const systemPrompt = options.webMode
+        ? `${basePrompt}\nYou are currently responding in the Voice OS visual mobile chat UI, so clear short paragraphs or crisp readable bullets are welcome while staying concise and accurate.`
+        : basePrompt;
     const rawPreferred = user.settings?.model || "gemini-2.5-flash";
     const preferredModel = rawPreferred.includes("1.5") ? "gemini-2.5-flash" : rawPreferred;
+
+    if (CONFIG.GEMINI_KEYS.length === 0) {
+        const noKeyMsg = isEn
+            ? "No GEMINI_API_KEY configured on the server yet."
+            : "לא הוגדר מפתח GEMINI_API_KEY בשרת.";
+        return options.webMode
+            ? { reply: noKeyMsg, model: preferredModel, preset: presetKey, keyUsed: null, groundingSources: [], error: true }
+            : noKeyMsg;
+    }
 
     await saveChatHistory(phone, "user", userInputText);
     const history = customHistory || (await getUser(phone)).chat_history || [];
@@ -254,10 +266,36 @@ export async function chatWithGemini(phone, userInputText, customHistory = null)
                 const chat = model.startChat({ history: prevTurns });
 
                 const result = await chat.sendMessage(userInputText);
-                const replyText = result.response.text().replace(/[*_#`]/g, "").trim();
+                const rawReply = result.response.text() || "";
+                const replyText = options.webMode
+                    ? rawReply.trim()
+                    : rawReply.replace(/[*_#`]/g, "").trim();
+
+                const chunks = result.response.candidates?.[0]?.groundingMetadata?.groundingChunks || [];
+                const seenUris = new Set();
+                const groundingSources = [];
+                for (const c of chunks) {
+                    const uri = c?.web?.uri;
+                    const title = c?.web?.title;
+                    if (uri && !seenUris.has(uri)) {
+                        seenUris.add(uri);
+                        groundingSources.push({ title: title || uri, uri });
+                        if (groundingSources.length >= 5) break;
+                    }
+                }
 
                 console.log(`[Gemini] ✅ Reply generated from Key #${keyIdx + 1} (${modelName}) (${replyText.length} chars)`);
                 await saveChatHistory(phone, "model", replyText);
+                if (options.webMode) {
+                    return {
+                        reply: replyText,
+                        model: modelName,
+                        preset: presetKey,
+                        keyUsed: keyIdx + 1,
+                        groundingSources,
+                        error: false
+                    };
+                }
                 return replyText;
             } catch (e) {
                 if (e.message.includes("429")) {
@@ -269,9 +307,23 @@ export async function chatWithGemini(phone, userInputText, customHistory = null)
         }
     }
 
-    return isEn 
-        ? "I apologize, I encountered a temporary network issue. Please ask again in a moment."
+    const fallbackMsg = isEn
+        ? (CONFIG.GEMINI_KEYS.length === 0
+            ? "No GEMINI_API_KEY configured on the server yet."
+            : "I apologize, I encountered a temporary network issue. Please ask again in a moment.")
         : "סליחה, נתקלתי בבעיה זמנית בחיבור. אנא נסה שוב בעוד רגע.";
+
+    if (options.webMode) {
+        return {
+            reply: fallbackMsg,
+            model: preferredModel,
+            preset: presetKey,
+            keyUsed: null,
+            groundingSources: [],
+            error: true
+        };
+    }
+    return fallbackMsg;
 }
 
 /**

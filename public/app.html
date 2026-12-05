@@ -8,15 +8,14 @@
 <style>
 :root {
   --bg: #04070e;
-  --surface: rgba(11, 17, 30, 0.84);
-  --surface-2: rgba(16, 25, 44, 0.88);
-  --border: rgba(56, 189, 248, 0.16);
-  --border-bright: rgba(34, 211, 238, 0.42);
+  --surface: rgba(11, 17, 30, 0.85);
+  --surface-2: rgba(16, 25, 44, 0.9);
+  --border: rgba(56, 189, 248, 0.17);
+  --border-bright: rgba(34, 211, 238, 0.45);
   --text: #f1f5f9;
   --muted: #8b9bb4;
   --cyan: #22d3ee;
   --indigo: #6366f1;
-  --violet: #a855f7;
   --emerald: #10b981;
   --amber: #f59e0b;
   --rose: #f43f5e;
@@ -52,7 +51,7 @@ body {
   position: relative;
   border-left: 1px solid rgba(34, 211, 238, 0.1);
   border-right: 1px solid rgba(34, 211, 238, 0.1);
-  background: linear-gradient(180deg, rgba(4, 7, 14, 0.35), rgba(4, 7, 14, 0.8));
+  background: linear-gradient(180deg, rgba(4, 7, 14, 0.35), rgba(4, 7, 14, 0.82));
 }
 .shell::before {
   content: "";
@@ -71,22 +70,22 @@ header.topbar {
   position: sticky;
   top: 0;
   z-index: 25;
-  background: rgba(5, 9, 18, 0.84);
+  background: rgba(5, 9, 18, 0.86);
   backdrop-filter: blur(18px);
   -webkit-backdrop-filter: blur(18px);
   border-bottom: 1px solid var(--border);
-  padding: 12px 16px;
+  padding: 11px 14px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 8px;
 }
 .brand {
   display: flex;
   align-items: center;
-  gap: 9px;
+  gap: 8px;
   font-weight: 800;
-  font-size: 15px;
+  font-size: 14.5px;
   letter-spacing: 0.06em;
   text-transform: uppercase;
 }
@@ -113,9 +112,9 @@ header.topbar {
 .topbar-right {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
 }
-select.phone-select, input, textarea {
+select, input, textarea {
   background: rgba(5, 9, 19, 0.92);
   color: var(--text);
   border: 1px solid var(--border);
@@ -127,10 +126,15 @@ select.phone-select, input, textarea {
   outline: none;
   transition: border-color 0.18s, box-shadow 0.18s;
 }
+select.compact {
+  padding: 7px 10px;
+  font-size: 13px;
+  min-height: 36px;
+}
 select.phone-select {
   width: auto;
-  max-width: 156px;
-  padding: 6px 10px;
+  max-width: 145px;
+  padding: 6px 8px;
   font-size: 12px;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   min-height: 36px;
@@ -154,7 +158,7 @@ button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 7px;
+  gap: 6px;
   transition: transform 0.1s, border-color 0.15s, box-shadow 0.18s, opacity 0.15s;
 }
 button:active { transform: scale(0.98); }
@@ -166,7 +170,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   font-weight: 800;
   text-transform: uppercase;
   letter-spacing: 0.05em;
-  box-shadow: 0 6px 20px rgba(34, 211, 238, 0.25), inset 0 1px 0 rgba(255, 255, 255, 0.45);
+  box-shadow: 0 6px 20px rgba(34, 211, 238, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.45);
 }
 .btn-danger {
   background: rgba(244, 63, 94, 0.12);
@@ -186,8 +190,14 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
 .btn-ghost:hover { border-color: var(--border-bright); }
 .btn-sm {
   min-height: 36px;
-  padding: 6px 11px;
+  padding: 6px 10px;
   font-size: 12px;
+}
+.btn-xs {
+  min-height: 30px;
+  padding: 4px 9px;
+  font-size: 11px;
+  border-radius: 8px;
 }
 .btn-icon {
   min-height: 44px;
@@ -197,10 +207,10 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
 }
 main.content {
   flex: 1;
-  padding: 16px 15px calc(92px + env(safe-area-inset-bottom));
+  padding: 14px 14px calc(92px + env(safe-area-inset-bottom));
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 13px;
 }
 .card {
   position: relative;
@@ -212,7 +222,7 @@ main.content {
   padding: 14px;
   display: flex;
   flex-direction: column;
-  gap: 11px;
+  gap: 10px;
   box-shadow: 0 10px 30px rgba(0, 0, 0, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.05);
 }
 .hud-corners::before,
@@ -252,7 +262,7 @@ main.content {
   margin: 0;
 }
 .hud-kicker {
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 700;
   letter-spacing: 0.11em;
   text-transform: uppercase;
@@ -264,11 +274,11 @@ main.content {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 3px 9px;
+  padding: 3px 8px;
   border-radius: 999px;
   font-size: 10.5px;
   font-weight: 800;
-  letter-spacing: 0.05em;
+  letter-spacing: 0.04em;
   text-transform: uppercase;
   border: 1px solid rgba(255,255,255,0.08);
   background: rgba(255,255,255,0.05);
@@ -281,14 +291,14 @@ main.content {
 .grid-2 {
   display: grid;
   grid-template-columns: repeat(2, 1fr);
-  gap: 10px;
+  gap: 9px;
 }
 .stat-box {
   position: relative;
   background: rgba(9, 14, 26, 0.85);
   border: 1px solid rgba(56, 189, 248, 0.14);
   border-radius: 12px;
-  padding: 11px 12px;
+  padding: 10px 12px;
   overflow: hidden;
 }
 .stat-box::before {
@@ -300,14 +310,14 @@ main.content {
   opacity: 0.7;
 }
 .stat-val {
-  font-size: 21px;
+  font-size: 19px;
   font-weight: 800;
   font-variant-numeric: tabular-nums;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   color: #fff;
 }
 .stat-lbl {
-  font-size: 10.5px;
+  font-size: 10px;
   color: var(--muted);
   text-transform: uppercase;
   letter-spacing: 0.08em;
@@ -383,14 +393,19 @@ main.content {
 .segmented {
   display: grid;
   grid-template-columns: repeat(2, 1fr);
-  gap: 6px;
+  gap: 5px;
   background: rgba(8, 13, 25, 0.9);
   border: 1px solid var(--border);
   border-radius: 12px;
   padding: 4px;
 }
+.segmented.cols-3 {
+  grid-template-columns: repeat(3, 1fr);
+}
 .segmented button {
-  min-height: 38px;
+  min-height: 36px;
+  padding: 6px 8px;
+  font-size: 12px;
   background: transparent;
   border-color: transparent;
   color: var(--muted);
@@ -403,9 +418,9 @@ main.content {
 }
 .item-card {
   background: rgba(10, 15, 28, 0.85);
-  border: 1px solid rgba(56, 189, 248, 0.12);
+  border: 1px solid rgba(56, 189, 248, 0.13);
   border-radius: 12px;
-  padding: 12px;
+  padding: 11px 12px;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -431,10 +446,30 @@ main.content {
 .chat-bubble.model {
   align-self: flex-start;
   background: rgba(11, 18, 34, 0.94);
-  border: 1px solid rgba(34, 211, 238, 0.22);
+  border: 1px solid rgba(34, 211, 238, 0.24);
 }
 .chat-stack { display: flex; flex-direction: column; gap: 8px; }
-
+.chat-scroll {
+  max-height: 370px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+.cite-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  color: var(--cyan);
+  background: rgba(34, 211, 238, 0.1);
+  border: 1px solid rgba(34, 211, 238, 0.28);
+  text-decoration: none;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .bottom-nav {
   position: fixed;
   bottom: 0;
@@ -443,37 +478,36 @@ main.content {
   width: 100%;
   max-width: 480px;
   z-index: 30;
-  background: rgba(5, 9, 18, 0.92);
+  background: rgba(5, 9, 18, 0.94);
   backdrop-filter: blur(18px);
   -webkit-backdrop-filter: blur(18px);
   border-top: 1px solid var(--border);
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  padding: 6px 8px calc(6px + env(safe-area-inset-bottom));
-  gap: 4px;
+  grid-template-columns: repeat(5, 1fr);
+  padding: 5px 5px calc(5px + env(safe-area-inset-bottom));
+  gap: 3px;
 }
 .nav-btn {
   min-height: 52px;
-  padding: 6px 4px;
+  padding: 5px 2px;
   background: transparent;
   border-color: transparent;
   color: var(--muted);
   flex-direction: column;
-  gap: 4px;
-  font-size: 10.5px;
+  gap: 3px;
+  font-size: 9.5px;
   font-weight: 700;
   letter-spacing: 0.04em;
   text-transform: uppercase;
   border-radius: 11px;
 }
-.nav-btn svg { width: 19px; height: 19px; stroke: currentColor; fill: none; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+.nav-btn svg { width: 18px; height: 18px; stroke: currentColor; fill: none; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
 .nav-btn.active {
   color: var(--cyan);
   background: linear-gradient(180deg, rgba(34, 211, 238, 0.14), rgba(99, 102, 241, 0.08));
   border-color: rgba(34, 211, 238, 0.28);
   box-shadow: inset 0 1px 0 rgba(34, 211, 238, 0.28);
 }
-
 .login-wrap {
   flex: 1;
   display: flex;
@@ -562,7 +596,7 @@ audio.preview-audio {
 }
 .toast {
   position: fixed;
-  top: 64px;
+  top: 62px;
   left: 50%;
   transform: translateX(-50%);
   z-index: 50;
@@ -577,6 +611,25 @@ audio.preview-audio {
   font-size: 13px;
   font-weight: 700;
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55), 0 0 20px rgba(34, 211, 238, 0.18);
+}
+.chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.chip-btn {
+  min-height: 30px;
+  padding: 4px 10px;
+  font-size: 11.5px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.85);
+  border: 1px solid var(--border);
+  color: var(--muted);
+}
+.chip-btn.active {
+  color: var(--cyan);
+  border-color: var(--border-bright);
+  background: rgba(34, 211, 238, 0.12);
 }
 </style>
 </head>
@@ -642,11 +695,15 @@ audio.preview-audio {
       <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3"/><path d="M12 3v3M21 12h-3M12 21v-3M3 12h3"/></svg>
       <span>System</span>
     </button>
-    <button class="nav-btn" data-tab="notes" type="button">
-      <svg viewBox="0 0 24 24"><path d="M4 5h16v12H7l-3 3V5z"/><path d="M8 9h8M8 13h5"/></svg>
-      <span>Memory</span>
+    <button class="nav-btn" data-tab="chat" type="button">
+      <svg viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/><path d="M8 9h8M8 13h5"/></svg>
+      <span>Chat</span>
     </button>
-    <button class="nav-btn" data-tab="music" type="button">
+    <button class="nav-btn" data-tab="browse" type="button">
+      <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9h10M7 13h6M7 17h4"/></svg>
+      <span>Browse</span>
+    </button>
+    <button class="nav-btn" data-tab="audio" type="button">
       <svg viewBox="0 0 24 24"><path d="M3 12h3l2-6 4 12 3-8 2 2h4"/></svg>
       <span>Audio</span>
     </button>
@@ -662,23 +719,65 @@ audio.preview-audio {
   const RENDER_MONTHLY_CAP_MB = 5120;
   const state = {
     tab: "home",
-    notesSubTab: "notes",
+    browseSubTab: "notes",
+    audioSubTab: "soundcloud",
     me: null,
     selectedPhone: null,
     status: null,
+    logFilter: "ALL",
+    // Chat
+    chat: {
+      chat_history: [],
+      saved_chats: [],
+      last_conversation: null,
+      settings: {},
+      availableModels: [],
+      voices: { ENGLISH: {}, HEBREW: {} },
+      keysConfigured: 0,
+      sending: false,
+      lastSources: [],
+      summaryText: ""
+    },
+    // Browse
     notes: [],
-    chats: { chat_history: [], saved_chats: [] },
+    noteFilter: "",
+    editingNoteIndex: null,
+    library: { likes: [], playlists: {}, music_history: [] },
+    // Audio: Vault, Podcasts, SoundCloud
     tracks: [],
     tracksMongoConnected: true,
     trackFilter: "",
     activePreviewFile: null,
-    callers: [],
-    editingNoteIndex: null,
-    armedKey: null,
-    armedTimer: null,
     uploadBusy: false,
     uploadProgress: 0,
-    uploadStatusMsg: ""
+    uploadStatusMsg: "",
+    podcasts: {
+      builtIn: [],
+      custom: [],
+      last_podcast: null,
+      podcast_progress: {},
+      podcast_speed: 1.0,
+      selectedShow: null,
+      episodes: [],
+      loadingEpisodes: false,
+      itunesQuery: "",
+      itunesResults: [],
+      searchingItunes: false,
+      playingEpisode: null,
+      playingUrl: null,
+      usingProxy: false
+    },
+    soundcloud: {
+      query: "",
+      results: [],
+      searching: false,
+      resolvingUrl: null,
+      playingTrack: null
+    },
+    // Access
+    callers: [],
+    armedKey: null,
+    armedTimer: null
   };
 
   const $ = (id) => document.getElementById(id);
@@ -688,13 +787,13 @@ audio.preview-audio {
     t.textContent = msg;
     t.classList.remove("hidden");
     clearTimeout(t._timer);
-    t._timer = setTimeout(() => t.classList.add("hidden"), 3200);
+    t._timer = setTimeout(() => t.classList.add("hidden"), 3400);
   }
 
   function el(tag, attrs = {}, children = []) {
     const node = document.createElement(tag);
     for (const [k, v] of Object.entries(attrs)) {
-      if (k === "checked" || k === "disabled") {
+      if (k === "checked" || k === "disabled" || k === "selected") {
         node[k] = Boolean(v);
         continue;
       }
@@ -734,6 +833,24 @@ audio.preview-audio {
     } catch {
       return "";
     }
+  }
+
+  function fmtSec(sec) {
+    const s = Math.max(0, Math.floor(Number(sec) || 0));
+    const hrs = Math.floor(s / 3600);
+    const mins = Math.floor((s % 3600) / 60);
+    const rem = (s % 60).toString().padStart(2, "0");
+    return hrs > 0 ? `${hrs}:${String(mins).padStart(2, "0")}:${rem}` : `${mins}:${rem}`;
+  }
+
+  function fmtUptime(sec) {
+    const s = Math.max(0, Math.floor(Number(sec) || 0));
+    const d = Math.floor(s / 86400);
+    const h = Math.floor((s % 86400) / 3600);
+    const m = Math.floor((s % 3600) / 60);
+    if (d > 0) return `${d}d ${h}h ${m}m`;
+    if (h > 0) return `${h}h ${m}m`;
+    return `${m}m ${s % 60}s`;
   }
 
   function sanitizeFilenamePreview(raw) {
@@ -785,15 +902,17 @@ audio.preview-audio {
   }
 
   function stopPreviewAudio() {
-    const audio = document.querySelector("audio.preview-audio");
-    if (audio) {
+    document.querySelectorAll("audio.preview-audio").forEach((audio) => {
       try {
         audio.pause();
         audio.removeAttribute("src");
         audio.load();
       } catch {}
-    }
+    });
     state.activePreviewFile = null;
+    state.podcasts.playingEpisode = null;
+    state.podcasts.playingUrl = null;
+    state.soundcloud.playingTrack = null;
   }
 
   function showLoggedOut(msg = "") {
@@ -828,8 +947,7 @@ audio.preview-audio {
     }
     sel.innerHTML = "";
     for (const c of callers) {
-      const opt = el("option", { value: c, text: c });
-      if (c === state.selectedPhone) opt.selected = true;
+      const opt = el("option", { value: c, text: c, selected: c === state.selectedPhone });
       sel.appendChild(opt);
     }
     sel.classList.remove("hidden");
@@ -845,20 +963,58 @@ audio.preview-audio {
       state.status = await api(`/app/api/status${phoneQuery()}`);
       state.callers = state.status.callers || state.callers;
       renderPhoneSwitcher();
-    } else if (tab === "notes") {
-      const [nRes, cRes] = await Promise.all([
+    } else if (tab === "chat") {
+      const cRes = await api(`/app/api/chat${phoneQuery()}`);
+      state.chat.chat_history = cRes.chat_history || [];
+      state.chat.saved_chats = cRes.saved_chats || [];
+      state.chat.last_conversation = cRes.last_conversation || null;
+      state.chat.settings = cRes.settings || {};
+      state.chat.availableModels = cRes.availableModels || [];
+      state.chat.voices = cRes.voices || { ENGLISH: {}, HEBREW: {} };
+      state.chat.keysConfigured = cRes.keysConfigured ?? 0;
+    } else if (tab === "browse") {
+      const [nRes, cRes, lRes] = await Promise.all([
         api(`/app/api/notes${phoneQuery()}`),
-        api(`/app/api/chats${phoneQuery()}`)
+        api(`/app/api/chats${phoneQuery()}`),
+        api(`/app/api/library${phoneQuery()}`)
       ]);
       state.notes = nRes.notes || [];
-      state.chats = { chat_history: cRes.chat_history || [], saved_chats: cRes.saved_chats || [] };
-    } else if (tab === "music") {
-      const tRes = await api("/app/api/tracks");
+      state.chat.chat_history = cRes.chat_history || [];
+      state.chat.saved_chats = cRes.saved_chats || [];
+      state.chat.last_conversation = cRes.last_conversation || null;
+      state.chat.settings = cRes.settings || state.chat.settings;
+      state.library = {
+        likes: lRes.likes || [],
+        playlists: lRes.playlists || {},
+        music_history: lRes.music_history || []
+      };
+    } else if (tab === "audio") {
+      const [tRes, pRes, lRes] = await Promise.all([
+        api("/app/api/tracks"),
+        api(`/app/api/podcasts/catalog${phoneQuery()}`),
+        api(`/app/api/library${phoneQuery()}`)
+      ]);
       state.tracks = tRes.tracks || [];
       state.tracksMongoConnected = tRes.mongoConnected !== false;
+      state.podcasts.builtIn = pRes.builtIn || [];
+      state.podcasts.custom = pRes.custom || [];
+      state.podcasts.last_podcast = pRes.last_podcast || null;
+      state.podcasts.podcast_progress = pRes.podcast_progress || {};
+      state.podcasts.podcast_speed = pRes.podcast_speed || 1.0;
+      state.library = {
+        likes: lRes.likes || [],
+        playlists: lRes.playlists || {},
+        music_history: lRes.music_history || []
+      };
     } else if (tab === "access") {
-      const cRes = await api("/app/api/callers");
+      const [cRes, chatRes] = await Promise.all([
+        api("/app/api/callers"),
+        api(`/app/api/chat${phoneQuery()}`)
+      ]);
       state.callers = cRes.callers || [];
+      state.chat.settings = chatRes.settings || {};
+      state.chat.availableModels = chatRes.availableModels || [];
+      state.chat.voices = chatRes.voices || { ENGLISH: {}, HEBREW: {} };
       renderPhoneSwitcher();
     }
     render();
@@ -879,6 +1035,46 @@ audio.preview-audio {
     }
   }
 
+  async function switchTab(nextTab) {
+    if (nextTab !== "audio") stopPreviewAudio();
+    state.tab = nextTab;
+    state.armedKey = null;
+    state.editingNoteIndex = null;
+    render();
+    try {
+      await loadTabData(nextTab);
+    } catch (err) {
+      if (state.me) showToast(err.message);
+    }
+  }
+
+  async function resumeSavedChatAndOpen(idOrIndex) {
+    try {
+      const res = await api(`/app/api/chat/resume${phoneQuery()}`, {
+        method: "POST",
+        body: { id: idOrIndex, index: typeof idOrIndex === "number" ? idOrIndex : undefined }
+      });
+      state.chat.chat_history = res.chat_history || [];
+      state.chat.last_conversation = res.last_conversation || null;
+      showToast(`Resumed "${res.title}"`);
+      await switchTab("chat");
+    } catch (err) {
+      showToast(err.message);
+    }
+  }
+
+  function renderTurnBubbles(turns = [], maxShow = 16) {
+    const slice = turns.slice(-maxShow);
+    return el("div", { class: "chat-stack" }, slice.map((t) => {
+      const role = t.role === "user" ? "user" : "model";
+      const text = (t.parts || []).map(p => p.text || "").join("\n");
+      return el("div", { class: `chat-bubble ${role}`, dir: "auto", text });
+    }));
+  }
+
+  // ---------------------------------------------------------------------------
+  // TAB 1: SYSTEM (Telemetry, Egress, Runtime Details, Last Conv/Pod, Incidents)
+  // ---------------------------------------------------------------------------
   function renderHomeTab(root) {
     const st = state.status;
     if (!st) {
@@ -887,6 +1083,7 @@ audio.preview-audio {
     }
     const mb = Number(st.approxOutboundMB || 0);
     const pct = Math.min(100, Math.round((mb / RENDER_MONTHLY_CAP_MB) * 100));
+    const rt = st.runtime || {};
 
     root.appendChild(el("div", { class: "card hud-corners" }, [
       el("div", { class: "card-header" }, [
@@ -899,7 +1096,13 @@ audio.preview-audio {
           el("span", { class: "pill ok", text: st.status === "ok" ? "Online" : st.status })
         ])
       ]),
-      el("div", { class: "muted mono", style: "font-size:11.5px;", text: `BOOT // ${fmtTime(st.startedAt)}` }),
+      el("div", { class: "row wrap" }, [
+        el("span", { class: "pill info", text: `Uptime ${fmtUptime(rt.uptimeSeconds || 0)}` }),
+        el("span", { class: "pill", text: `RAM ${rt.memoryRssMB ?? "?"} MB (Heap ${rt.heapUsedMB ?? "?"})` }),
+        el("span", { class: "pill", text: `Node ${rt.nodeVersion || "?"}` }),
+        el("span", { class: `pill ${(rt.geminiKeysCount || 0) > 0 ? "ok" : "warn"}`, text: `Gemini Keys: ${rt.geminiKeysCount ?? 0}` }),
+        el("span", { class: `pill ${rt.twilioConfigured ? "ok" : "warn"}`, text: rt.twilioConfigured ? "Twilio Ready" : "Twilio Local" })
+      ]),
       el("div", {}, [
         el("div", { class: "row-between", style: "margin-bottom:6px; font-size:12.5px;" }, [
           el("span", { text: "Outbound Bandwidth Egress" }),
@@ -910,11 +1113,7 @@ audio.preview-audio {
           style: `width:${Math.max(pct, mb > 0 ? 3 : 0)}%`
         })),
         el("div", { class: "meter-ticks" }, [
-          el("span", { text: "0%" }),
-          el("span", { text: "25%" }),
-          el("span", { text: "50%" }),
-          el("span", { text: "75%" }),
-          el("span", { text: "100% CAP" })
+          el("span", { text: "0%" }), el("span", { text: "25%" }), el("span", { text: "50%" }), el("span", { text: "75%" }), el("span", { text: "100% CAP" })
         ])
       ]),
       el("div", { class: "grid-2" }, [
@@ -934,7 +1133,8 @@ audio.preview-audio {
           el("div", { class: "stat-val", style: (st.failCount || 0) > 0 ? "color:var(--rose);" : "", text: String(st.failCount ?? 0) }),
           el("div", { class: "stat-lbl", text: "Failures Logged" })
         ])
-      ])
+      ]),
+      el("div", { class: "muted mono", style: "font-size:11px; word-break:break-all;", text: `BASE // ${st.baseUrl || ""} · BOOT ${fmtTime(st.startedAt)}` })
     ]));
 
     // What's New Switch
@@ -965,37 +1165,68 @@ audio.preview-audio {
       ])
     ]));
 
-    // Profile Telemetry
+    // Active Identity & Detailed Settings
     const us = st.userSummary || {};
+    const cfg = us.settings || {};
     const lp = us.last_podcast;
+    const lc = us.last_conversation;
+
     root.appendChild(el("div", { class: "card" }, [
       el("div", { class: "card-header" }, [
         el("div", {}, [
-          el("div", { class: "hud-kicker", text: "Active Identity" }),
+          el("div", { class: "hud-kicker", text: "Caller Telemetry Profile" }),
           el("h2", { class: "card-title mono", text: us.phone || state.selectedPhone || "" })
         ]),
-        el("span", { class: "pill info", text: (us.language || "en").toUpperCase() })
+        el("span", { class: "pill info", text: `${(cfg.language || "en").toUpperCase()} · ${cfg.system_prompt_preset || "default"}` })
       ]),
       el("div", { class: "row wrap" }, [
-        el("span", { class: "pill", text: `Notes ${us.notesCount ?? 0}/30` }),
-        el("span", { class: "pill", text: `Turns ${us.chatTurnsCount ?? 0}` }),
-        el("span", { class: "pill", text: `Saved ${us.savedChatsCount ?? 0}` }),
-        el("span", { class: "pill", text: `Shows ${us.customPodcastsCount ?? 0}` })
+        el("span", { class: "pill", text: `Model: ${cfg.model || "gemini-2.5-flash"}` }),
+        el("span", { class: "pill", text: `EN: ${cfg.english_voice || "Jenny"}` }),
+        el("span", { class: "pill", text: `HE: ${cfg.hebrew_voice || "Hila"}` }),
+        el("span", { class: "pill", text: `Pod Speed: ${cfg.podcast_speed || 1}x` })
       ]),
+      el("div", { class: "row wrap" }, [
+        el("span", { class: "pill info", text: `Notes ${us.notesCount ?? 0}/30` }),
+        el("span", { class: "pill info", text: `Turns ${us.chatTurnsCount ?? 0}/16` }),
+        el("span", { class: "pill info", text: `Saved Chats ${us.savedChatsCount ?? 0}` }),
+        el("span", { class: "pill info", text: `Likes ${us.likesCount ?? 0}` }),
+        el("span", { class: "pill info", text: `Podcasts ${us.customPodcastsCount ?? 0}` }),
+        el("span", { class: "pill info", text: `History ${us.musicHistoryCount ?? 0}` })
+      ]),
+      lc ? el("div", { class: "item-card" }, [
+        el("div", { class: "row-between" }, [
+          el("span", { class: "pill info", text: `Last AI Chat (${lc.source === "live" ? "Live" : "Saved"})` }),
+          el("span", { class: "muted mono", text: `${lc.turnCount} turns` })
+        ]),
+        el("div", { dir: "auto", class: "muted", style: "font-size:12.5px;", text: ((lc.turns?.[lc.turns.length - 1]?.parts || []).map(p => p.text).join(" ") || "").slice(0, 140) }),
+        el("div", { class: "row" }, [
+          el("button", { class: "btn-ghost btn-xs", type: "button", text: "Open in Chat", onclick: () => switchTab("chat") }),
+          el("button", { class: "btn-ghost btn-xs", type: "button", text: "Inspect in Browse", onclick: () => switchTab("browse") })
+        ])
+      ]) : null,
       lp ? el("div", { class: "item-card" }, [
         el("div", { class: "row-between" }, [
-          el("span", { class: "pill ok", text: "Resume Marker" }),
-          el("span", { class: "muted mono", text: `${Math.floor((lp.offset || 0) / 60)}m ${Math.floor((lp.offset || 0) % 60)}s` })
+          el("span", { class: "pill ok", text: "Last Podcast Bookmark" }),
+          el("span", { class: "muted mono", text: `At ${fmtSec(lp.offset || 0)}` })
         ]),
-        el("div", { dir: "auto", style: "font-weight:700; font-size:14px;", text: lp.title || lp.podcastTitle || "Episode" })
+        el("div", { dir: "auto", style: "font-weight:700; font-size:13.5px;", text: lp.title || lp.podcastTitle || "Episode" }),
+        el("button", {
+          class: "btn-ghost btn-xs",
+          type: "button",
+          text: "Open Podcasts",
+          onclick: () => { state.audioSubTab = "podcasts"; switchTab("audio"); }
+        })
       ]) : null
     ]));
 
-    // Failure Stream
+    // Failure Stream with Category Filter
     const failures = st.recentFailures || [];
-    const logNodes = failures.length === 0
-      ? [el("div", { class: "muted", text: "Zero incidents logged since boot." })]
-      : failures.slice(0, 30).map((f) => el("div", { class: "item-card" }, [
+    const cats = ["ALL", ...Array.from(new Set(failures.map(f => f.category).filter(Boolean)))];
+    const filteredFails = state.logFilter === "ALL" ? failures : failures.filter(f => f.category === state.logFilter);
+
+    const logNodes = filteredFails.length === 0
+      ? [el("div", { class: "muted", text: failures.length === 0 ? "Zero incidents logged since boot." : "No incidents matching filter." })]
+      : filteredFails.slice(0, 35).map((f) => el("div", { class: "item-card" }, [
           el("div", { class: "row-between wrap" }, [
             el("span", { class: "pill err", text: f.category }),
             el("span", { class: "muted mono", style: "font-size:11px;", text: fmtTime(f.ts) })
@@ -1007,9 +1238,15 @@ audio.preview-audio {
 
     root.appendChild(el("div", { class: "card" }, [
       el("div", { class: "card-header" }, [
-        el("h2", { class: "card-title", text: `Incident Stream (${failures.length})` }),
+        el("h2", { class: "card-title", text: `Incident Stream (${filteredFails.length}/${failures.length})` }),
         el("span", { class: "pill", text: "Twilio & 5xx" })
       ]),
+      cats.length > 1 ? el("div", { class: "chip-row" }, cats.map(c => el("button", {
+        type: "button",
+        class: `chip-btn ${state.logFilter === c ? "active" : ""}`,
+        text: c,
+        onclick: () => { state.logFilter = c; render(); }
+      }))) : null,
       ...logNodes
     ]));
 
@@ -1024,28 +1261,245 @@ audio.preview-audio {
     }));
   }
 
-  function renderNotesTab(root) {
-    root.appendChild(el("div", { class: "segmented" }, [
+  // ---------------------------------------------------------------------------
+  // TAB 2: CHAT (Interactive Gemini + Google Search + Model/Persona Controls)
+  // ---------------------------------------------------------------------------
+  function renderChatTab(root) {
+    const ch = state.chat;
+    const cfg = ch.settings || {};
+    const turns = ch.chat_history || [];
+    const models = ch.availableModels?.length ? ch.availableModels : [
+      { id: "gemini-2.5-flash", name: "2.5 Flash" },
+      { id: "gemini-2.5-pro", name: "2.5 Pro" },
+      { id: "gemini-2.0-flash", name: "2.0 Flash" }
+    ];
+
+    const modelSel = el("select", { class: "compact" }, models.map(m => el("option", { value: m.id, text: m.name || m.id, selected: (cfg.model || "gemini-2.5-flash") === m.id })));
+    const personaSel = el("select", { class: "compact" }, [
+      el("option", { value: "default", text: "Persona: Default", selected: (cfg.system_prompt_preset || "default") === "default" }),
+      el("option", { value: "tutor", text: "Persona: Tutor", selected: cfg.system_prompt_preset === "tutor" }),
+      el("option", { value: "brief", text: "Persona: Brief", selected: cfg.system_prompt_preset === "brief" })
+    ]);
+    const langSel = el("select", { class: "compact", style: "width:auto; min-width:74px;" }, [
+      el("option", { value: "en", text: "EN", selected: (cfg.language || "en") !== "he" }),
+      el("option", { value: "he", text: "עברית", selected: cfg.language === "he" })
+    ]);
+
+    const updateAiCfg = async (patch) => {
+      try {
+        const res = await api(`/app/api/settings/ai${phoneQuery()}`, { method: "PATCH", body: patch });
+        state.chat.settings = res.settings || {};
+        showToast("AI settings synced");
+        render();
+      } catch (err) {
+        showToast(err.message);
+      }
+    };
+    modelSel.addEventListener("change", () => updateAiCfg({ model: modelSel.value }));
+    personaSel.addEventListener("change", () => updateAiCfg({ system_prompt_preset: personaSel.value }));
+    langSel.addEventListener("change", () => updateAiCfg({ language: langSel.value }));
+
+    root.appendChild(el("div", { class: "card hud-corners" }, [
+      el("div", { class: "card-header" }, [
+        el("div", {}, [
+          el("div", { class: "hud-kicker", text: "Gemini Neural Link" }),
+          el("h2", { class: "card-title", text: "AI Assistant (Search Grounded)" })
+        ]),
+        el("div", { class: "row" }, [
+          el("span", { class: `pill ${ch.keysConfigured > 0 ? "ok" : "warn"}`, text: `${ch.keysConfigured} Keys` }),
+          el("span", { class: "pill info", text: `${turns.length}/16 Turns` })
+        ])
+      ]),
+      el("div", { class: "row" }, [modelSel, personaSel, langSel]),
+      el("div", { class: "row wrap" }, [
+        el("button", {
+          class: "btn-ghost btn-xs",
+          type: "button",
+          disabled: turns.length === 0 || ch.sending,
+          text: "Bookmark Chat",
+          onclick: async () => {
+            try {
+              const res = await api(`/app/api/chat/save${phoneQuery()}`, { method: "POST", body: {} });
+              state.chat.saved_chats = res.saved_chats || [];
+              showToast("Conversation bookmarked");
+            } catch (err) { showToast(err.message); }
+          }
+        }),
+        el("button", {
+          class: "btn-ghost btn-xs",
+          type: "button",
+          disabled: turns.length === 0 || ch.sending,
+          text: "Summarize",
+          onclick: async () => {
+            try {
+              const res = await api(`/app/api/chat/summarize${phoneQuery()}`, { method: "POST" });
+              state.chat.summaryText = res.summary || "";
+              render();
+            } catch (err) { showToast(err.message); }
+          }
+        }),
+        el("button", {
+          class: `btn-danger btn-xs ${state.armedKey === "chat-new" ? "armed" : ""}`,
+          type: "button",
+          disabled: turns.length === 0 || ch.sending,
+          text: state.armedKey === "chat-new" ? "Confirm Reset" : "New Chat",
+          onclick: () => withConfirm("chat-new", async () => {
+            try {
+              await api(`/app/api/chats${phoneQuery()}`, { method: "DELETE", body: { target: "history" } });
+              state.chat.chat_history = [];
+              state.chat.lastSources = [];
+              state.chat.summaryText = "";
+              showToast("Started fresh chat buffer");
+              render();
+            } catch (err) { showToast(err.message); }
+          })
+        })
+      ]),
+      ch.summaryText ? el("div", { class: "item-card" }, [
+        el("div", { class: "row-between" }, [
+          el("span", { class: "pill info", text: "AI Summary" }),
+          el("button", { class: "btn-ghost btn-xs", type: "button", text: "Close", onclick: () => { state.chat.summaryText = ""; render(); } })
+        ]),
+        el("div", { dir: "auto", style: "font-size:13px;", text: ch.summaryText })
+      ]) : null
+    ]));
+
+    // Conversation Feed
+    const feedBox = el("div", { class: "card", style: "gap:10px;" }, [
+      turns.length === 0
+        ? el("div", { class: "muted", text: "No turns in active buffer. Ask anything in English or עברית — conversations sync with your phone calls." })
+        : el("div", { class: "chat-stack chat-scroll", id: "chatFeedScroll" }, turns.map((t) => {
+            const role = t.role === "user" ? "user" : "model";
+            const text = (t.parts || []).map(p => p.text || "").join("\n");
+            return el("div", { class: `chat-bubble ${role}`, dir: "auto", text });
+          })),
+      ch.lastSources?.length ? el("div", { class: "chip-row" }, [
+        el("span", { class: "muted", style: "font-size:11px; width:100%;", text: "Google Search Sources:" }),
+        ...ch.lastSources.map(s => el("a", { class: "cite-link", href: s.uri, target: "_blank", rel: "noopener noreferrer", text: s.title || s.uri }))
+      ]) : null
+    ]);
+    root.appendChild(feedBox);
+
+    // Chat Input Form
+    const msgInput = el("textarea", { rows: 2, dir: "auto", placeholder: "Message Voice OS AI (English or עברית)...", disabled: ch.sending });
+    const sendBtn = el("button", { class: "btn-primary", type: "submit", disabled: ch.sending, text: ch.sending ? "Thinking..." : "Send Message" });
+    const chatForm = el("form", { class: "card" }, [msgInput, sendBtn]);
+
+    const submitChat = async () => {
+      const text = msgInput.value.trim();
+      if (!text || state.chat.sending) return;
+      state.chat.sending = true;
+      state.chat.chat_history = [...state.chat.chat_history, { role: "user", parts: [{ text }] }];
+      state.chat.lastSources = [];
+      msgInput.value = "";
+      render();
+      try {
+        const res = await api(`/app/api/chat${phoneQuery()}`, { method: "POST", body: { message: text } });
+        state.chat.chat_history = res.chat_history || state.chat.chat_history;
+        state.chat.last_conversation = res.last_conversation || state.chat.last_conversation;
+        state.chat.lastSources = res.groundingSources || [];
+        if (res.error) showToast(res.reply || "AI error");
+      } catch (err) {
+        showToast(err.message);
+      } finally {
+        state.chat.sending = false;
+        render();
+        const sc = $("chatFeedScroll");
+        if (sc) sc.scrollTop = sc.scrollHeight;
+      }
+    };
+
+    chatForm.addEventListener("submit", (e) => { e.preventDefault(); submitChat(); });
+    msgInput.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && !e.shiftKey) {
+        e.preventDefault();
+        submitChat();
+      }
+    });
+    root.appendChild(chatForm);
+    setTimeout(() => { const sc = $("chatFeedScroll"); if (sc) sc.scrollTop = sc.scrollHeight; }, 0);
+  }
+
+  // ---------------------------------------------------------------------------
+  // TAB 3: BROWSE (Last AI Conversation Hero + Voice Notes + Saved Chats + Music Data)
+  // ---------------------------------------------------------------------------
+  function renderBrowseTab(root) {
+    const lc = state.chat.last_conversation;
+
+    // Featured Last AI Conversation Card in Browse
+    root.appendChild(el("div", { class: "card hud-corners" }, [
+      el("div", { class: "card-header" }, [
+        el("div", {}, [
+          el("div", { class: "hud-kicker", text: "Last AI Conversation" }),
+          el("h2", { class: "card-title", text: lc ? (lc.title || "Latest AI Session") : "No AI Conversation Yet" })
+        ]),
+        lc ? el("span", { class: `pill ${lc.source === "live" ? "ok" : "info"}`, text: `${lc.source === "live" ? "Live" : "Archived"} · ${lc.turnCount} turns` }) : null
+      ]),
+      lc ? el("div", {}, [
+        lc.saved_at ? el("div", { class: "muted mono", style: "font-size:11px; margin-bottom:8px;", text: fmtTime(lc.saved_at) }) : null,
+        el("div", { class: "chat-stack chat-scroll", style: "max-height:220px;" }, (lc.turns || []).map((t) => {
+          const role = t.role === "user" ? "user" : "model";
+          const text = (t.parts || []).map(p => p.text || "").join("\n");
+          return el("div", { class: `chat-bubble ${role}`, dir: "auto", text });
+        })),
+        el("div", { class: "row wrap", style: "margin-top:10px;" }, [
+          el("button", {
+            class: "btn-primary btn-sm",
+            type: "button",
+            text: lc.source === "saved" ? "Resume in Chat" : "Continue in Chat",
+            onclick: () => {
+              if (lc.source === "saved") resumeSavedChatAndOpen(lc.id || 0);
+              else switchTab("chat");
+            }
+          }),
+          lc.source === "live" ? el("button", {
+            class: "btn-ghost btn-sm",
+            type: "button",
+            text: "Save Bookmark",
+            onclick: async () => {
+              try {
+                const res = await api(`/app/api/chat/save${phoneQuery()}`, { method: "POST", body: {} });
+                state.chat.saved_chats = res.saved_chats || [];
+                showToast("Bookmarked to Saved Chats");
+                render();
+              } catch (err) { showToast(err.message); }
+            }
+          }) : null
+        ])
+      ]) : el("div", { class: "row-between wrap" }, [
+        el("span", { class: "muted", text: "Start a chat here or call Menu 1 to see your latest AI conversation." }),
+        el("button", { class: "btn-primary btn-sm", type: "button", text: "Open AI Chat", onclick: () => switchTab("chat") })
+      ])
+    ]));
+
+    // Sub-tabs
+    root.appendChild(el("div", { class: "segmented cols-3" }, [
       el("button", {
         type: "button",
-        class: state.notesSubTab === "notes" ? "active" : "",
-        text: `Voice Notes (${state.notes.length}/30)`,
-        onclick: () => { state.notesSubTab = "notes"; render(); }
+        class: state.browseSubTab === "notes" ? "active" : "",
+        text: `Notes (${state.notes.length})`,
+        onclick: () => { state.browseSubTab = "notes"; render(); }
       }),
       el("button", {
         type: "button",
-        class: state.notesSubTab === "chats" ? "active" : "",
-        text: `AI Chats (${state.chats.saved_chats.length})`,
-        onclick: () => { state.notesSubTab = "chats"; render(); }
+        class: state.browseSubTab === "chats" ? "active" : "",
+        text: `Saved (${state.chat.saved_chats.length})`,
+        onclick: () => { state.browseSubTab = "chats"; render(); }
+      }),
+      el("button", {
+        type: "button",
+        class: state.browseSubTab === "musicdata" ? "active" : "",
+        text: `Music (${state.library.likes.length})`,
+        onclick: () => { state.browseSubTab = "musicdata"; render(); }
       })
     ]));
 
-    if (state.notesSubTab === "notes") {
-      const noteInput = el("textarea", { rows: 2, placeholder: "Capture memory or reminder (EN / עברית)...", dir: "auto" });
-      const addForm = el("form", { class: "card hud-corners" }, [
-        el("div", {}, [
-          el("div", { class: "hud-kicker", text: "Memory Node" }),
-          el("div", { class: "card-title", text: "New Voice Note" })
+    if (state.browseSubTab === "notes") {
+      const noteInput = el("textarea", { rows: 2, placeholder: "Capture note or reminder (EN / עברית)...", dir: "auto" });
+      const addForm = el("form", { class: "card" }, [
+        el("div", { class: "card-header" }, [
+          el("h2", { class: "card-title", text: "New Voice Note" }),
+          el("span", { class: "pill info", text: `${state.notes.length}/30` })
         ]),
         noteInput,
         el("button", { class: "btn-primary", type: "submit", text: "Commit Note" })
@@ -1060,19 +1514,26 @@ audio.preview-audio {
           state.editingNoteIndex = null;
           showToast("Note committed");
           render();
-        } catch (err) {
-          showToast(err.message);
-        }
+        } catch (err) { showToast(err.message); }
       });
       root.appendChild(addForm);
 
-      if (state.notes.length === 0) {
-        root.appendChild(el("div", { class: "card" }, el("div", { class: "muted", text: "No voice notes stored yet." })));
+      const q = state.noteFilter.trim().toLowerCase();
+      const filterNotes = el("input", { type: "search", placeholder: "Filter voice notes & podcast clips...", value: state.noteFilter });
+      filterNotes.addEventListener("input", (e) => { state.noteFilter = e.target.value; render(); });
+      if (state.notes.length > 0) root.appendChild(filterNotes);
+
+      const listNotes = q
+        ? state.notes.map((n, idx) => ({ n, idx })).filter(x => String(x.n.text || "").toLowerCase().includes(q))
+        : state.notes.map((n, idx) => ({ n, idx }));
+
+      if (listNotes.length === 0) {
+        root.appendChild(el("div", { class: "card" }, el("div", { class: "muted", text: state.notes.length ? "No matching notes." : "No voice notes stored yet." })));
         return;
       }
 
       const listCard = el("div", { class: "card" });
-      state.notes.forEach((n, idx) => {
+      listNotes.forEach(({ n, idx }) => {
         const isClip = String(n.text || "").startsWith("Podcast Clip (");
         const isEditing = state.editingNoteIndex === idx;
 
@@ -1098,17 +1559,10 @@ audio.preview-audio {
                     state.editingNoteIndex = null;
                     showToast("Note updated");
                     render();
-                  } catch (err) {
-                    showToast(err.message);
-                  }
+                  } catch (err) { showToast(err.message); }
                 }
               }),
-              el("button", {
-                class: "btn-ghost btn-sm",
-                type: "button",
-                text: "Cancel",
-                onclick: () => { state.editingNoteIndex = null; render(); }
-              })
+              el("button", { class: "btn-ghost btn-sm", type: "button", text: "Cancel", onclick: () => { state.editingNoteIndex = null; render(); } })
             ])
           ]));
         } else {
@@ -1117,16 +1571,11 @@ audio.preview-audio {
           listCard.appendChild(el("div", { class: "item-card" }, [
             el("div", { class: "row-between wrap" }, [
               isClip ? el("span", { class: "pill warn", text: "Podcast Clip" }) : el("span", { class: "pill info", text: `NODE #${idx + 1}` }),
-              el("span", { class: "muted mono", style: "font-size:11px;", text: fmtTime(n.updatedAt || n.createdAt) })
+              el("span", { class: "muted mono", style: "font-size:11px;", text: `${(n.text || "").length} chars · ${fmtTime(n.updatedAt || n.createdAt)}` })
             ]),
             el("div", { class: "note-text", dir: "auto", text: n.text || "" }),
             el("div", { class: "row" }, [
-              el("button", {
-                class: "btn-ghost btn-sm",
-                type: "button",
-                text: "Edit",
-                onclick: () => { state.editingNoteIndex = idx; render(); }
-              }),
+              el("button", { class: "btn-ghost btn-sm", type: "button", text: "Edit", onclick: () => { state.editingNoteIndex = idx; render(); } }),
               el("button", {
                 class: `btn-danger btn-sm ${isArmed ? "armed" : ""}`,
                 type: "button",
@@ -1140,9 +1589,7 @@ audio.preview-audio {
                     state.notes = res.notes || [];
                     showToast("Note deleted");
                     render();
-                  } catch (err) {
-                    showToast(err.message);
-                  }
+                  } catch (err) { showToast(err.message); }
                 })
               })
             ])
@@ -1150,62 +1597,34 @@ audio.preview-audio {
         }
       });
       root.appendChild(listCard);
-    } else {
-      const turns = state.chats.chat_history || [];
-      const clearArmKey = "clear-chat-history";
-      const clearArmed = state.armedKey === clearArmKey;
-
-      root.appendChild(el("div", { class: "card hud-corners" }, [
-        el("div", { class: "card-header" }, [
-          el("h2", { class: "card-title", text: `Live Context (${turns.length}/16)` }),
-          turns.length > 0 ? el("button", {
-            class: `btn-danger btn-sm ${clearArmed ? "armed" : ""}`,
-            type: "button",
-            text: clearArmed ? "Confirm Clear" : "Clear",
-            onclick: () => withConfirm(clearArmKey, async () => {
-              try {
-                const res = await api(`/app/api/chats${phoneQuery()}`, { method: "DELETE", body: { target: "history" } });
-                state.chats.chat_history = res.chat_history || [];
-                showToast("Live chat buffer cleared");
-                render();
-              } catch (err) {
-                showToast(err.message);
-              }
-            })
-          }) : null
-        ]),
-        turns.length === 0
-          ? el("div", { class: "muted", text: "No active AI turns in buffer." })
-          : el("div", { class: "chat-stack" }, turns.map((t) => {
-              const role = t.role === "user" ? "user" : "model";
-              const text = (t.parts || []).map(p => p.text || "").join("\n");
-              return el("div", { class: `chat-bubble ${role}`, dir: "auto", text });
-            }))
-      ]));
-
-      const saved = state.chats.saved_chats || [];
+    } else if (state.browseSubTab === "chats") {
+      const saved = state.chat.saved_chats || [];
       const savedCard = el("div", { class: "card" }, [
-        el("h2", { class: "card-title", text: `Archived Sessions (${saved.length}/20)` })
+        el("h2", { class: "card-title", text: `Bookmarked AI Sessions (${saved.length}/20)` })
       ]);
       if (saved.length === 0) {
-        savedCard.appendChild(el("div", { class: "muted", text: "No bookmarked sessions." }));
+        savedCard.appendChild(el("div", { class: "muted", text: "No bookmarked sessions yet." }));
       } else {
         saved.forEach((sc, idx) => {
           const armKey = `saved:${sc.id || idx}`;
           const isArmed = state.armedKey === armKey;
-          const details = el("details", {}, [
-            el("summary", { style: "cursor:pointer; font-size:12.5px; color:var(--cyan); font-weight:700;", text: `Inspect ${(sc.turns || []).length} turns` }),
-            el("div", { class: "chat-stack", style: "margin-top:8px;" }, (sc.turns || []).map((t) =>
-              el("div", {
-                class: `chat-bubble ${t.role === "user" ? "user" : "model"}`,
-                dir: "auto",
-                text: (t.parts || []).map(p => p.text || "").join("\n")
-              })
-            ))
-          ]);
           savedCard.appendChild(el("div", { class: "item-card" }, [
-            el("div", { class: "row-between" }, [
+            el("div", { class: "row-between wrap" }, [
               el("div", { dir: "auto", style: "font-weight:700; font-size:14px;", text: sc.title || "Saved Chat" }),
+              el("span", { class: "pill info", text: `${(sc.turns || []).length} turns` })
+            ]),
+            el("div", { class: "muted mono", style: "font-size:11px;", text: fmtTime(sc.saved_at) }),
+            el("details", {}, [
+              el("summary", { style: "cursor:pointer; font-size:12.5px; color:var(--cyan); font-weight:700;", text: "Expand transcript" }),
+              el("div", { style: "margin-top:8px;" }, renderTurnBubbles(sc.turns || []))
+            ]),
+            el("div", { class: "row" }, [
+              el("button", {
+                class: "btn-ghost btn-sm",
+                type: "button",
+                text: "Resume in Chat",
+                onclick: () => resumeSavedChatAndOpen(sc.id || idx)
+              }),
               el("button", {
                 class: `btn-danger btn-sm ${isArmed ? "armed" : ""}`,
                 type: "button",
@@ -1216,25 +1635,633 @@ audio.preview-audio {
                       method: "DELETE",
                       body: { target: "saved", id: sc.id, index: idx }
                     });
-                    state.chats.saved_chats = res.saved_chats || [];
+                    state.chat.saved_chats = res.saved_chats || [];
                     showToast("Session removed");
                     render();
-                  } catch (err) {
-                    showToast(err.message);
-                  }
+                  } catch (err) { showToast(err.message); }
                 })
               })
-            ]),
-            el("div", { class: "muted mono", style: "font-size:11px;", text: fmtTime(sc.saved_at) }),
-            details
+            ])
           ]));
         });
       }
       root.appendChild(savedCard);
+    } else {
+      // Likes, Playlists, Music History
+      const lib = state.library;
+      root.appendChild(el("div", { class: "card" }, [
+        el("h2", { class: "card-title", text: `Liked Songs (${lib.likes.length})` }),
+        lib.likes.length === 0
+          ? el("div", { class: "muted", text: "No liked songs yet." })
+          : el("div", { style: "display:flex; flex-direction:column; gap:7px;" }, lib.likes.map(song => el("div", { class: "item-card row-between" }, [
+              el("span", { dir: "auto", style: "font-size:13px; font-weight:600; flex:1;", text: song }),
+              el("div", { class: "row" }, [
+                el("button", {
+                  class: "btn-ghost btn-xs",
+                  type: "button",
+                  text: "Search",
+                  onclick: () => {
+                    state.audioSubTab = "soundcloud";
+                    state.soundcloud.query = song;
+                    switchTab("audio").then(() => runSoundCloudSearch(song));
+                  }
+                }),
+                el("button", {
+                  class: "btn-danger btn-xs",
+                  type: "button",
+                  text: "Remove",
+                  onclick: async () => {
+                    try {
+                      const res = await api(`/app/api/music/like${phoneQuery()}`, { method: "DELETE", body: { title: song } });
+                      state.library.likes = res.likes || [];
+                      render();
+                    } catch (err) { showToast(err.message); }
+                  }
+                })
+              ])
+            ])))
+      ]));
+
+      const plEntries = Object.entries(lib.playlists || {});
+      root.appendChild(el("div", { class: "card" }, [
+        el("h2", { class: "card-title", text: `Playlists (${plEntries.length})` }),
+        ...plEntries.map(([plName, items]) => el("div", { class: "item-card" }, [
+          el("div", { class: "row-between" }, [
+            el("strong", { text: plName }),
+            el("span", { class: "pill info", text: `${(items || []).length} tracks` })
+          ]),
+          (items || []).length === 0
+            ? el("div", { class: "muted", text: "Empty playlist." })
+            : el("div", { style: "display:flex; flex-direction:column; gap:5px;" }, items.map(s => el("div", { class: "row-between" }, [
+                el("span", { dir: "auto", style: "font-size:12.5px;", text: s }),
+                el("button", {
+                  class: "btn-danger btn-xs",
+                  type: "button",
+                  text: "×",
+                  onclick: async () => {
+                    try {
+                      const res = await api(`/app/api/music/playlist${phoneQuery()}`, { method: "DELETE", body: { playlistName: plName, title: s } });
+                      state.library.playlists = res.playlists || {};
+                      render();
+                    } catch (err) { showToast(err.message); }
+                  }
+                })
+              ])))
+        ]))
+      ]));
+
+      root.appendChild(el("div", { class: "card" }, [
+        el("h2", { class: "card-title", text: `Recent Music History (${lib.music_history.length}/20)` }),
+        lib.music_history.length === 0
+          ? el("div", { class: "muted", text: "No music history yet." })
+          : el("div", { class: "chip-row" }, lib.music_history.map(q => el("button", {
+              class: "chip-btn",
+              type: "button",
+              text: q,
+              onclick: () => {
+                state.audioSubTab = "soundcloud";
+                state.soundcloud.query = q;
+                switchTab("audio").then(() => runSoundCloudSearch(q));
+              }
+            })))
+      ]));
     }
   }
 
-  function renderMusicTab(root) {
+  // ---------------------------------------------------------------------------
+  // TAB 4: AUDIO (SoundCloud Search | Podcasts Player | Vault GridFS)
+  // ---------------------------------------------------------------------------
+  async function runSoundCloudSearch(q) {
+    const clean = String(q || "").trim();
+    if (!clean) return;
+    state.soundcloud.query = clean;
+    state.soundcloud.searching = true;
+    render();
+    try {
+      const res = await api(`/app/api/music/soundcloud/search?q=${encodeURIComponent(clean)}&phone=${encodeURIComponent(state.selectedPhone || "")}`);
+      state.soundcloud.results = res.results || [];
+      if (res.likes) state.library.likes = res.likes;
+      if (res.music_history) state.library.music_history = res.music_history;
+    } catch (err) {
+      showToast(err.message);
+    } finally {
+      state.soundcloud.searching = false;
+      render();
+    }
+  }
+
+  async function playSoundCloudTrack(tr) {
+    state.soundcloud.resolvingUrl = tr.webpageUrl;
+    render();
+    try {
+      const resolved = await api(`/app/api/music/soundcloud/resolve${phoneQuery()}`, {
+        method: "POST",
+        body: { url: tr.webpageUrl, title: tr.title }
+      });
+      const probe = document.createElement("audio");
+      const canNativeHls = Boolean(probe.canPlayType && probe.canPlayType("application/vnd.apple.mpegurl"));
+      const useProxyDirectly = Boolean(resolved.isHls && !canNativeHls);
+      state.activePreviewFile = null;
+      state.podcasts.playingEpisode = null;
+      state.soundcloud.playingTrack = {
+        ...resolved,
+        activeSrc: useProxyDirectly ? resolved.fallbackProxyUrl : resolved.streamUrl,
+        usingProxy: useProxyDirectly
+      };
+      showToast(`Streaming: ${resolved.title}`);
+    } catch (err) {
+      showToast(err.message);
+    } finally {
+      state.soundcloud.resolvingUrl = null;
+      render();
+    }
+  }
+
+  async function loadPodcastEpisodes(showObj) {
+    state.podcasts.selectedShow = showObj;
+    state.podcasts.loadingEpisodes = true;
+    state.podcasts.episodes = [];
+    render();
+    try {
+      const qs = showObj.id !== undefined
+        ? `id=${encodeURIComponent(showObj.id)}`
+        : `feedUrl=${encodeURIComponent(showObj.feedUrl)}&title=${encodeURIComponent(showObj.title || "Podcast")}`;
+      const res = await api(`/app/api/podcasts/episodes?${qs}&phone=${encodeURIComponent(state.selectedPhone || "")}`);
+      state.podcasts.episodes = res.episodes || [];
+    } catch (err) {
+      showToast(err.message);
+    } finally {
+      state.podcasts.loadingEpisodes = false;
+      render();
+    }
+  }
+
+  async function startPodcastPlayback(ep, showMeta = {}) {
+    try {
+      const res = await api("/app/api/podcasts/resolve", { method: "POST", body: { audioUrl: ep.audioUrl } });
+      let playSrc = res.directUrl || ep.audioUrl;
+      const isMixedContent = window.location.protocol === "https:" && playSrc.startsWith("http://");
+      const useProxy = isMixedContent;
+      if (useProxy) playSrc = res.proxyUrl;
+
+      stopPreviewAudio();
+      state.podcasts.playingEpisode = {
+        ...ep,
+        podcastId: showMeta.id || ep.podcastId || null,
+        podcastTitle: showMeta.title || ep.podcastTitle || state.podcasts.selectedShow?.title || "Podcast",
+        feedUrl: showMeta.feedUrl || ep.feedUrl || state.podcasts.selectedShow?.feedUrl || "",
+        directUrl: res.directUrl,
+        proxyUrl: res.proxyUrl
+      };
+      state.podcasts.playingUrl = playSrc;
+      state.podcasts.usingProxy = useProxy;
+      render();
+    } catch (err) {
+      showToast(err.message);
+    }
+  }
+
+  async function syncPodcastProgress(ep, offsetSeconds, completed = false) {
+    if (!ep || !ep.guid) return;
+    if (!completed && offsetSeconds < 10) return;
+    try {
+      const res = await api(`/app/api/podcasts/progress${phoneQuery()}`, {
+        method: "POST",
+        body: {
+          episodeKey: ep.guid,
+          offsetSeconds: Math.floor(offsetSeconds),
+          title: ep.title,
+          podcastTitle: ep.podcastTitle,
+          audioUrl: ep.audioUrl,
+          podcastId: ep.podcastId,
+          feedUrl: ep.feedUrl,
+          completed
+        }
+      });
+      state.podcasts.last_podcast = res.last_podcast || null;
+      state.podcasts.podcast_progress = res.podcast_progress || {};
+    } catch {}
+  }
+
+  function renderAudioTab(root) {
+    root.appendChild(el("div", { class: "segmented cols-3" }, [
+      el("button", {
+        type: "button",
+        class: state.audioSubTab === "soundcloud" ? "active" : "",
+        text: "SoundCloud",
+        onclick: () => { state.audioSubTab = "soundcloud"; render(); }
+      }),
+      el("button", {
+        type: "button",
+        class: state.audioSubTab === "podcasts" ? "active" : "",
+        text: "Podcasts",
+        onclick: () => { state.audioSubTab = "podcasts"; render(); }
+      }),
+      el("button", {
+        type: "button",
+        class: state.audioSubTab === "vault" ? "active" : "",
+        text: `Vault (${state.tracks.length})`,
+        onclick: () => { state.audioSubTab = "vault"; render(); }
+      })
+    ]));
+
+    if (state.audioSubTab === "soundcloud") {
+      renderSoundCloudSubTab(root);
+    } else if (state.audioSubTab === "podcasts") {
+      renderPodcastsSubTab(root);
+    } else {
+      renderVaultSubTab(root);
+    }
+  }
+
+  function renderSoundCloudSubTab(root) {
+    const sc = state.soundcloud;
+    const scInput = el("input", { type: "search", placeholder: "Search SoundCloud song, artist, remix, DJ set...", value: sc.query });
+    const searchForm = el("form", { class: "card hud-corners" }, [
+      el("div", { class: "card-header" }, [
+        el("div", {}, [
+          el("div", { class: "hud-kicker", text: "SoundCloud Tier-1 Engine" }),
+          el("h2", { class: "card-title", text: "SoundCloud Search" })
+        ]),
+        el("span", { class: "pill info", text: "scsearch6" })
+      ]),
+      el("div", { class: "row" }, [
+        scInput,
+        el("button", { class: "btn-primary", type: "submit", disabled: sc.searching, text: sc.searching ? "..." : "Search", style: "flex-shrink:0;" })
+      ]),
+      state.library.music_history?.length ? el("div", { class: "chip-row" }, [
+        el("span", { class: "muted", style: "font-size:11px;", text: "Recent:" }),
+        ...state.library.music_history.slice(0, 6).map(h => el("button", {
+          class: "chip-btn",
+          type: "button",
+          text: h,
+          onclick: () => runSoundCloudSearch(h)
+        }))
+      ]) : null
+    ]);
+    searchForm.addEventListener("submit", (e) => {
+      e.preventDefault();
+      runSoundCloudSearch(scInput.value);
+    });
+    root.appendChild(searchForm);
+
+    // Active SoundCloud Player
+    if (sc.playingTrack) {
+      const pt = sc.playingTrack;
+      const audioEl = el("audio", {
+        class: "preview-audio",
+        controls: true,
+        autoplay: true,
+        src: pt.activeSrc
+      });
+      audioEl.addEventListener("error", () => {
+        if (!pt.usingProxy && pt.fallbackProxyUrl) {
+          pt.usingProxy = true;
+          pt.activeSrc = pt.fallbackProxyUrl;
+          audioEl.src = pt.fallbackProxyUrl;
+          audioEl.play().catch(() => {});
+          render();
+        }
+      });
+      root.appendChild(el("div", { class: "card hud-corners" }, [
+        el("div", { class: "row-between" }, [
+          el("div", { class: "row" }, [
+            el("span", { class: "eq" }, [el("i"), el("i"), el("i"), el("i")]),
+            el("span", { class: "hud-kicker", text: "Now Streaming" })
+          ]),
+          el("button", { class: "btn-ghost btn-xs", type: "button", text: "Stop", onclick: () => { stopPreviewAudio(); render(); } })
+        ]),
+        el("div", { dir: "auto", style: "font-weight:700; font-size:14px;", text: pt.title }),
+        el("div", { class: "row wrap" }, [
+          el("span", { class: "pill", text: pt.uploader || "SoundCloud" }),
+          pt.durationText ? el("span", { class: "pill info", text: pt.durationText }) : null,
+          el("span", { class: "pill ok", text: pt.usingProxy ? "FFmpeg 64k Proxy" : `CDN Direct (${pt.ext || "mp3"}${pt.abr ? ` ${pt.abr}k` : ""})` }),
+          pt.isPreview ? el("span", { class: "pill warn", text: "30s SC Preview" }) : null
+        ]),
+        audioEl
+      ]));
+    }
+
+    // Search Results
+    if (sc.searching) {
+      root.appendChild(el("div", { class: "card" }, el("div", { class: "muted", text: `Querying SoundCloud for "${sc.query}" via yt-dlp...` })));
+      return;
+    }
+
+    if (sc.results.length > 0) {
+      const playlists = Object.keys(state.library.playlists || { Favorites: [] });
+      const resCard = el("div", { class: "card" }, [
+        el("h2", { class: "card-title", text: `Results (${sc.results.length})` })
+      ]);
+      for (const tr of sc.results) {
+        const isLiked = state.library.likes.includes(tr.title);
+        const isResolving = sc.resolvingUrl === tr.webpageUrl;
+        const plSel = el("select", { class: "compact", style: "width:auto; min-width:110px;" }, [
+          el("option", { value: "", text: "+ Playlist" }),
+          ...playlists.map(pl => el("option", { value: pl, text: pl }))
+        ]);
+        plSel.addEventListener("change", async () => {
+          const plName = plSel.value;
+          if (!plName) return;
+          try {
+            const res = await api(`/app/api/music/playlist${phoneQuery()}`, { method: "POST", body: { playlistName: plName, title: tr.title } });
+            state.library.playlists = res.playlists || {};
+            showToast(`Added to ${plName}`);
+          } catch (err) { showToast(err.message); }
+          plSel.value = "";
+        });
+
+        resCard.appendChild(el("div", { class: "item-card" }, [
+          el("div", { class: "row-between wrap" }, [
+            el("div", { dir: "auto", style: "font-weight:700; font-size:14px; flex:1;", text: tr.title }),
+            tr.durationText ? el("span", { class: "pill info mono", text: tr.durationText }) : null
+          ]),
+          el("div", { class: "muted", style: "font-size:12px;", text: `${tr.uploader || "SoundCloud"}${tr.viewCount ? ` · ${tr.viewCount.toLocaleString()} plays` : ""}` }),
+          el("div", { class: "row wrap" }, [
+            el("button", {
+              class: "btn-primary btn-sm",
+              type: "button",
+              disabled: Boolean(sc.resolvingUrl),
+              text: isResolving ? "Resolving..." : "▶ Play",
+              onclick: () => playSoundCloudTrack(tr)
+            }),
+            el("button", {
+              class: `btn-ghost btn-sm`,
+              type: "button",
+              text: isLiked ? "★ Liked" : "☆ Like",
+              onclick: async () => {
+                try {
+                  const res = await api(`/app/api/music/like${phoneQuery()}`, {
+                    method: isLiked ? "DELETE" : "POST",
+                    body: { title: tr.title }
+                  });
+                  state.library.likes = res.likes || [];
+                  render();
+                } catch (err) { showToast(err.message); }
+              }
+            }),
+            plSel,
+            tr.webpageUrl ? el("a", { class: "cite-link", href: tr.webpageUrl, target: "_blank", rel: "noopener noreferrer", text: "Open SC" }) : null
+          ])
+        ]));
+      }
+      root.appendChild(resCard);
+    }
+  }
+
+  function renderPodcastsSubTab(root) {
+    const pod = state.podcasts;
+
+    // Active Podcast Player
+    if (pod.playingEpisode && pod.playingUrl) {
+      const ep = pod.playingEpisode;
+      const savedStart = ep.resumeOffset !== undefined ? ep.resumeOffset : (ep.savedOffset || 0);
+      const audioEl = el("audio", {
+        class: "preview-audio",
+        controls: true,
+        autoplay: true,
+        src: pod.playingUrl
+      });
+      audioEl.playbackRate = pod.podcast_speed || 1.0;
+
+      let lastSyncedAt = 0;
+      let appliedSeek = false;
+      audioEl.addEventListener("loadedmetadata", () => {
+        audioEl.playbackRate = pod.podcast_speed || 1.0;
+        if (!appliedSeek && savedStart >= 10 && (!audioEl.duration || savedStart < audioEl.duration - 5)) {
+          appliedSeek = true;
+          try { audioEl.currentTime = savedStart; } catch {}
+        }
+      });
+      audioEl.addEventListener("timeupdate", () => {
+        const now = Date.now();
+        if (now - lastSyncedAt > 15000 && audioEl.currentTime >= 10) {
+          lastSyncedAt = now;
+          syncPodcastProgress(ep, audioEl.currentTime, false);
+        }
+      });
+      audioEl.addEventListener("pause", () => {
+        if (audioEl.currentTime >= 10 && !audioEl.ended) {
+          syncPodcastProgress(ep, audioEl.currentTime, false);
+        }
+      });
+      audioEl.addEventListener("ended", () => {
+        syncPodcastProgress(ep, 0, true);
+      });
+      audioEl.addEventListener("error", () => {
+        if (!pod.usingProxy && ep.proxyUrl) {
+          pod.usingProxy = true;
+          pod.playingUrl = ep.proxyUrl;
+          audioEl.src = ep.proxyUrl;
+          audioEl.play().catch(() => {});
+          render();
+        }
+      });
+
+      const speedSel = el("select", { class: "compact", style: "width:auto; min-width:74px;" }, [1, 1.25, 1.5, 2].map(s =>
+        el("option", { value: String(s), text: `${s}x`, selected: Number(pod.podcast_speed) === s })
+      ));
+      speedSel.addEventListener("change", async () => {
+        const spd = Number(speedSel.value);
+        pod.podcast_speed = spd;
+        audioEl.playbackRate = spd;
+        try { await api(`/app/api/settings/ai${phoneQuery()}`, { method: "PATCH", body: { podcast_speed: spd } }); } catch {}
+      });
+
+      root.appendChild(el("div", { class: "card hud-corners" }, [
+        el("div", { class: "row-between" }, [
+          el("div", { class: "row" }, [
+            el("span", { class: "eq" }, [el("i"), el("i"), el("i"), el("i")]),
+            el("span", { class: "hud-kicker", text: "Podcast Deck" })
+          ]),
+          el("span", { class: `pill ${pod.usingProxy ? "warn" : "ok"}`, text: pod.usingProxy ? "Proxy Fallback" : "Direct CDN (0MB)" })
+        ]),
+        el("div", { dir: "auto", style: "font-weight:700; font-size:14px;", text: ep.title }),
+        el("div", { class: "muted", dir: "auto", text: ep.podcastTitle || "" }),
+        audioEl,
+        el("div", { class: "row wrap" }, [
+          el("button", { class: "btn-ghost btn-xs", type: "button", text: "-15s", onclick: () => { audioEl.currentTime = Math.max(0, audioEl.currentTime - 15); } }),
+          el("button", { class: "btn-ghost btn-xs", type: "button", text: "+30s", onclick: () => { audioEl.currentTime = audioEl.currentTime + 30; } }),
+          speedSel,
+          el("button", {
+            class: "btn-ghost btn-xs",
+            type: "button",
+            text: "Save Pos",
+            onclick: async () => {
+              await syncPodcastProgress(ep, audioEl.currentTime, false);
+              showToast(`Saved at ${fmtSec(audioEl.currentTime)}`);
+            }
+          }),
+          el("button", {
+            class: "btn-danger btn-xs",
+            type: "button",
+            text: "Stop",
+            onclick: async () => {
+              await syncPodcastProgress(ep, audioEl.currentTime, false);
+              stopPreviewAudio();
+              render();
+            }
+          })
+        ])
+      ]));
+    }
+
+    // Last Podcast Resume Banner
+    if (pod.last_podcast && !pod.playingEpisode) {
+      const lp = pod.last_podcast;
+      root.appendChild(el("div", { class: "card hud-corners" }, [
+        el("div", { class: "row-between" }, [
+          el("span", { class: "pill ok", text: "Continue Listening" }),
+          el("span", { class: "muted mono", text: `Saved at ${fmtSec(lp.offset || 0)}` })
+        ]),
+        el("div", { dir: "auto", style: "font-weight:700; font-size:14px;", text: lp.title || "Episode" }),
+        el("div", { class: "muted", dir: "auto", text: lp.podcastTitle || "" }),
+        el("button", {
+          class: "btn-primary btn-sm",
+          type: "button",
+          text: `▶ Resume at ${fmtSec(lp.offset || 0)}`,
+          onclick: () => startPodcastPlayback({
+            guid: lp.episodeKey,
+            title: lp.title,
+            audioUrl: lp.audioUrl,
+            resumeOffset: lp.offset
+          }, { id: lp.podcastId, title: lp.podcastTitle, feedUrl: lp.feedUrl })
+        })
+      ]));
+    }
+
+    // Built-in + Custom Shows
+    root.appendChild(el("div", { class: "card" }, [
+      el("div", { class: "card-header" }, [
+        el("h2", { class: "card-title", text: `Shows (${pod.builtIn.length + pod.custom.length})` }),
+        el("span", { class: "pill info", text: "RSS Direct" })
+      ]),
+      el("div", { class: "chip-row" }, pod.builtIn.map(s => el("button", {
+        type: "button",
+        class: `chip-btn ${pod.selectedShow?.id === s.id ? "active" : ""}`,
+        dir: "auto",
+        text: s.title,
+        onclick: () => loadPodcastEpisodes(s)
+      }))),
+      pod.custom.length > 0 ? el("div", { style: "margin-top:4px;" }, [
+        el("div", { class: "muted", style: "font-size:11px; margin-bottom:5px;", text: "My Subscribed Shows:" }),
+        el("div", { class: "chip-row" }, pod.custom.map((cs, idx) => el("div", { class: "row", style: "gap:3px;" }, [
+          el("button", {
+            type: "button",
+            class: `chip-btn ${pod.selectedShow?.feedUrl === cs.feedUrl ? "active" : ""}`,
+            dir: "auto",
+            text: cs.title,
+            onclick: () => loadPodcastEpisodes(cs)
+          }),
+          el("button", {
+            type: "button",
+            class: "btn-danger btn-xs",
+            text: "×",
+            onclick: async () => {
+              try {
+                const res = await api(`/app/api/podcasts/subscribe${phoneQuery()}`, { method: "DELETE", body: { index: idx } });
+                state.podcasts.custom = res.custom || [];
+                render();
+              } catch (err) { showToast(err.message); }
+            }
+          })
+        ])))
+      ]) : null
+    ]));
+
+    // Selected Show Episodes
+    if (pod.selectedShow) {
+      const epCard = el("div", { class: "card" }, [
+        el("div", { class: "card-header" }, [
+          el("h2", { class: "card-title", dir: "auto", text: pod.selectedShow.title || pod.selectedShow.titleEn || "Episodes" }),
+          el("span", { class: "pill info", text: `${pod.episodes.length} eps` })
+        ])
+      ]);
+      if (pod.loadingEpisodes) {
+        epCard.appendChild(el("div", { class: "muted", text: "Fetching RSS episodes..." }));
+      } else if (pod.episodes.length === 0) {
+        epCard.appendChild(el("div", { class: "muted", text: "No playable episodes returned for this feed." }));
+      } else {
+        for (const ep of pod.episodes) {
+          epCard.appendChild(el("div", { class: "item-card" }, [
+            el("div", { class: "row-between wrap" }, [
+              el("div", { dir: "auto", style: "font-weight:700; font-size:13.5px; flex:1;", text: ep.title }),
+              ep.savedOffset >= 10 ? el("span", { class: "pill ok", text: `Resume ${fmtSec(ep.savedOffset)}` }) : null
+            ]),
+            ep.pubDate ? el("div", { class: "muted mono", style: "font-size:11px;", text: fmtTime(ep.pubDate) }) : null,
+            ep.description ? el("details", {}, [
+              el("summary", { style: "cursor:pointer; font-size:12px; color:var(--cyan);", text: "Episode show notes" }),
+              el("div", { dir: "auto", class: "muted", style: "margin-top:6px; font-size:12.5px;", text: ep.description })
+            ]) : null,
+            el("button", {
+              class: "btn-primary btn-sm",
+              type: "button",
+              text: ep.savedOffset >= 10 ? `▶ Resume (${fmtSec(ep.savedOffset)})` : "▶ Play Episode",
+              onclick: () => startPodcastPlayback(ep, pod.selectedShow)
+            })
+          ]));
+        }
+      }
+      root.appendChild(epCard);
+    }
+
+    // iTunes Podcast Discovery
+    const itunesInp = el("input", { type: "search", placeholder: "Search Apple Podcasts to subscribe...", value: pod.itunesQuery });
+    const itunesForm = el("form", { class: "card" }, [
+      el("div", { class: "card-title", text: "Discover Podcasts (iTunes)" }),
+      el("div", { class: "row" }, [
+        itunesInp,
+        el("button", { class: "btn-ghost", type: "submit", disabled: pod.searchingItunes, text: pod.searchingItunes ? "..." : "Find", style: "flex-shrink:0;" })
+      ]),
+      ...pod.itunesResults.map(r => el("div", { class: "item-card row-between wrap" }, [
+        el("div", { style: "flex:1; min-width:160px;" }, [
+          el("div", { dir: "auto", style: "font-weight:700; font-size:13px;", text: r.title }),
+          el("div", { class: "muted", dir: "auto", style: "font-size:11.5px;", text: r.artist })
+        ]),
+        el("div", { class: "row" }, [
+          el("button", {
+            class: "btn-ghost btn-xs",
+            type: "button",
+            text: "Episodes",
+            onclick: () => loadPodcastEpisodes(r)
+          }),
+          el("button", {
+            class: "btn-primary btn-xs",
+            type: "button",
+            text: "+ Subscribe",
+            onclick: async () => {
+              try {
+                const res = await api(`/app/api/podcasts/subscribe${phoneQuery()}`, { method: "POST", body: r });
+                state.podcasts.custom = res.custom || [];
+                showToast(`Subscribed to ${r.title}`);
+                render();
+              } catch (err) { showToast(err.message); }
+            }
+          })
+        ])
+      ]))
+    ]);
+    itunesForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const q = itunesInp.value.trim();
+      if (!q) return;
+      state.podcasts.itunesQuery = q;
+      state.podcasts.searchingItunes = true;
+      render();
+      try {
+        const res = await api(`/app/api/podcasts/search?q=${encodeURIComponent(q)}`);
+        state.podcasts.itunesResults = res.results || [];
+      } catch (err) {
+        showToast(err.message);
+      } finally {
+        state.podcasts.searchingItunes = false;
+        render();
+      }
+    });
+    root.appendChild(itunesForm);
+  }
+
+  function renderVaultSubTab(root) {
     const fileLabel = el("div", { style: "font-size:13px; font-weight:600;", text: "Tap to select audio file (MP3, WAV, M4A...)" });
     const fileInput = el("input", { type: "file", accept: "audio/*" });
     const nameInput = el("input", { type: "text", placeholder: "track_name.mp3", autocomplete: "off" });
@@ -1326,7 +2353,7 @@ audio.preview-audio {
         try { body = JSON.parse(xhr.responseText); } catch {}
         if (xhr.status >= 200 && xhr.status < 300) {
           showToast(`Stored ${body.filename} (${fmtBytes(body.bytes)})`);
-          await loadTabData("music");
+          await loadTabData("audio");
         } else {
           showToast(body.error || `Upload failed (${xhr.status})`);
           render();
@@ -1341,6 +2368,7 @@ audio.preview-audio {
     });
     root.appendChild(uploadCard);
 
+    const totalBytes = state.tracks.reduce((sum, t) => sum + (Number(t.length) || 0), 0);
     const filterInput = el("input", {
       type: "search",
       placeholder: "Filter indexed tracks...",
@@ -1351,16 +2379,15 @@ audio.preview-audio {
       renderTracksListOnly();
     });
 
-    const tracksCard = el("div", { class: "card" }, [
+    root.appendChild(el("div", { class: "card" }, [
       el("div", { class: "card-header" }, [
-        el("h2", { class: "card-title", text: `Audio Vault (${state.tracks.length})` }),
+        el("h2", { class: "card-title", text: `Audio Vault (${state.tracks.length} · ${fmtBytes(totalBytes)})` }),
         el("span", { class: `pill ${state.tracksMongoConnected ? "ok" : "warn"}`, text: state.tracksMongoConnected ? "GridFS" : "Local Cache" })
       ]),
       filterInput,
       el("div", { class: "muted", style: "font-size:11.5px;", text: "Zero preload. Previews hard-capped at 512 KB." }),
       el("div", { id: "tracksListContainer", style: "display:flex; flex-direction:column; gap:8px;" })
-    ]);
-    root.appendChild(tracksCard);
+    ]));
     renderTracksListOnly();
   }
 
@@ -1392,7 +2419,7 @@ audio.preview-audio {
           ]),
           el("span", { class: "pill info", text: fmtBytes(tr.length) })
         ]),
-        tr.uploadDate ? el("div", { class: "muted mono", style: "font-size:11px;", text: fmtTime(tr.uploadDate) }) : null,
+        el("div", { class: "muted mono", style: "font-size:11px;", text: `${tr.source === "gridfs" ? "GridFS" : "Local"}${tr.id ? ` · ID ${String(tr.id).slice(-8)}` : ""}${tr.uploadDate ? ` · ${fmtTime(tr.uploadDate)}` : ""}` }),
         el("div", { class: "row" }, [
           el("button", {
             class: "btn-ghost btn-sm",
@@ -1442,6 +2469,9 @@ audio.preview-audio {
     }
   }
 
+  // ---------------------------------------------------------------------------
+  // TAB 5: ACCESS (Whitelist, Access Code Rotation, Voice & AI Preferences)
+  // ---------------------------------------------------------------------------
   function renderAccessTab(root) {
     const addPhoneInput = el("input", { type: "tel", placeholder: "+9725... or 05..." });
     const addCallerForm = el("form", { class: "card hud-corners" }, [
@@ -1466,9 +2496,7 @@ audio.preview-audio {
         renderPhoneSwitcher();
         showToast(res.added ? `Authorized ${res.phone}` : `${res.phone} already listed`);
         render();
-      } catch (err) {
-        showToast(err.message);
-      }
+      } catch (err) { showToast(err.message); }
     });
     root.appendChild(addCallerForm);
 
@@ -1500,16 +2528,44 @@ audio.preview-audio {
               renderPhoneSwitcher();
               showToast(`Revoked ${c}`);
               render();
-            } catch (err) {
-              showToast(err.message);
-            }
+            } catch (err) { showToast(err.message); }
           })
         })
       ]));
     }
     root.appendChild(listCard);
 
-    // Admin Code / PIN Rotation
+    // Telephony Voice & AI Preferences
+    const cfg = state.chat.settings || {};
+    const enVoices = Object.entries(state.chat.voices?.ENGLISH || { Jenny: "en-US-JennyNeural", Christopher: "en-US-ChristopherNeural", Guy: "en-US-GuyNeural" });
+    const heVoices = Object.entries(state.chat.voices?.HEBREW || { Hila: "he-IL-HilaNeural", Avri: "he-IL-AvriNeural" });
+
+    const enSel = el("select", { class: "compact" }, enVoices.map(([lbl, val]) => el("option", { value: val, text: `EN Voice: ${lbl}`, selected: (cfg.english_voice || "en-US-JennyNeural") === val })));
+    const heSel = el("select", { class: "compact" }, heVoices.map(([lbl, val]) => el("option", { value: val, text: `HE Voice: ${lbl}`, selected: (cfg.hebrew_voice || "he-IL-HilaNeural") === val })));
+    const ttsSpdSel = el("select", { class: "compact" }, ["-20%", "-10%", "+0%", "+10%", "+20%", "+30%"].map(r => el("option", { value: r, text: `TTS Speed: ${r}`, selected: (cfg.tts_speed || "+0%") === r })));
+
+    const savePrefs = async (patch) => {
+      try {
+        const res = await api(`/app/api/settings/ai${phoneQuery()}`, { method: "PATCH", body: patch });
+        state.chat.settings = res.settings || {};
+        showToast("Voice & AI preferences saved");
+      } catch (err) { showToast(err.message); }
+    };
+    enSel.addEventListener("change", () => savePrefs({ english_voice: enSel.value }));
+    heSel.addEventListener("change", () => savePrefs({ hebrew_voice: heSel.value }));
+    ttsSpdSel.addEventListener("change", () => savePrefs({ tts_speed: ttsSpdSel.value }));
+
+    root.appendChild(el("div", { class: "card" }, [
+      el("div", {}, [
+        el("div", { class: "hud-kicker", text: "Telephony Calibration" }),
+        el("h2", { class: "card-title", text: `Voice Preferences (${state.selectedPhone || ""})` })
+      ]),
+      enSel,
+      heSel,
+      ttsSpdSel
+    ]));
+
+    // Admin Access Code Rotation
     const pin1 = el("input", { type: "password", maxlength: "32", placeholder: "New Admin Code (4–32 chars)" });
     const pin2 = el("input", { type: "password", maxlength: "32", placeholder: "Confirm Admin Code" });
     const toggleBtn = el("button", {
@@ -1544,9 +2600,7 @@ audio.preview-audio {
         pin1.value = "";
         pin2.value = "";
         showToast("Access code rotated securely");
-      } catch (err) {
-        showToast(err.message);
-      }
+      } catch (err) { showToast(err.message); }
     });
     root.appendChild(pinForm);
   }
@@ -1560,8 +2614,9 @@ audio.preview-audio {
     });
 
     if (state.tab === "home") renderHomeTab(root);
-    else if (state.tab === "notes") renderNotesTab(root);
-    else if (state.tab === "music") renderMusicTab(root);
+    else if (state.tab === "chat") renderChatTab(root);
+    else if (state.tab === "browse") renderBrowseTab(root);
+    else if (state.tab === "audio") renderAudioTab(root);
     else if (state.tab === "access") renderAccessTab(root);
   }
 
@@ -1595,19 +2650,7 @@ audio.preview-audio {
   });
 
   document.querySelectorAll(".nav-btn").forEach((btn) => {
-    btn.addEventListener("click", async () => {
-      const nextTab = btn.dataset.tab;
-      if (nextTab !== "music") stopPreviewAudio();
-      state.tab = nextTab;
-      state.armedKey = null;
-      state.editingNoteIndex = null;
-      render();
-      try {
-        await loadTabData(nextTab);
-      } catch (err) {
-        if (state.me) showToast(err.message);
-      }
-    });
+    btn.addEventListener("click", () => switchTab(btn.dataset.tab));
   });
 
   $("refreshBtn").addEventListener("click", async () => {

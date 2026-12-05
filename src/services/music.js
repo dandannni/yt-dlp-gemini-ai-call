@@ -304,6 +304,159 @@ export function extractSoundCloudStream(searchQuery) {
     });
 }
 
+function formatDurationSeconds(sec) {
+    const s = Math.max(0, Math.round(Number(sec) || 0));
+    if (!s) return "";
+    const mins = Math.floor(s / 60);
+    const rem = (s % 60).toString().padStart(2, "0");
+    return `${mins}:${rem}`;
+}
+
+/**
+ * Searches SoundCloud via yt-dlp scsearchN and returns structured track candidates
+ */
+export function searchSoundCloudTracks(searchQuery, limit = 6) {
+    const clean = normalizeMusicQuery(searchQuery);
+    if (!clean) return Promise.resolve([]);
+    const maxItems = Math.min(Math.max(1, Number(limit) || 6), 10);
+
+    return new Promise((resolve, reject) => {
+        const args = [
+            "--flat-playlist",
+            "--dump-json",
+            "--no-check-certificates",
+            "--force-ipv4",
+            "--no-warnings",
+            "--ignore-errors",
+            "--socket-timeout", "10",
+            `scsearch${maxItems}:${clean}`
+        ];
+        const child = spawn(getYtDlpBinary(), args);
+        let stdout = "";
+        let stderr = "";
+        let settled = false;
+
+        const timer = setTimeout(() => {
+            if (settled) return;
+            settled = true;
+            try { child.kill("SIGKILL"); } catch (_) {}
+            reject(new Error("SoundCloud search timed out"));
+        }, 16000);
+
+        child.stdout.on("data", (chunk) => { stdout += chunk.toString(); });
+        child.stderr.on("data", (chunk) => { stderr = (stderr + chunk.toString()).slice(-1024); });
+        child.on("error", (err) => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            reject(err);
+        });
+        child.on("close", () => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            const tracks = [];
+            for (const line of stdout.split(/\r?\n/)) {
+                const trimmed = line.trim();
+                if (!trimmed.startsWith("{")) continue;
+                try {
+                    const obj = JSON.parse(trimmed);
+                    const url = obj.webpage_url || obj.url || "";
+                    if (!url) continue;
+                    const duration = Number(obj.duration) || 0;
+                    tracks.push({
+                        id: String(obj.id || url),
+                        title: String(obj.title || clean).trim(),
+                        uploader: String(obj.uploader || obj.channel || "SoundCloud").trim(),
+                        duration,
+                        durationText: formatDurationSeconds(duration),
+                        webpageUrl: url,
+                        thumbnail: obj.thumbnail || null,
+                        viewCount: Number(obj.view_count) || 0
+                    });
+                } catch (_) {}
+            }
+            if (tracks.length === 0 && stderr.includes("ERROR:")) {
+                return reject(new Error(stderr.split(/\r?\n/).find(l => l.includes("ERROR:"))?.slice(0, 140) || "SoundCloud search failed"));
+            }
+            resolve(tracks);
+        });
+    });
+}
+
+/**
+ * Resolves a SoundCloud track webpage URL (or search query) into a playable audio stream URL + format metadata
+ */
+export function resolveSoundCloudAudio(trackUrlOrQuery) {
+    const raw = String(trackUrlOrQuery || "").trim();
+    if (!raw) return Promise.reject(new Error("Missing SoundCloud URL or query"));
+    const target = /^https?:\/\//i.test(raw) ? raw : `scsearch1:${normalizeMusicQuery(raw)}`;
+
+    return new Promise((resolve, reject) => {
+        const args = [
+            "--no-playlist",
+            "--dump-json",
+            "--no-check-certificates",
+            "--force-ipv4",
+            "--no-warnings",
+            "--socket-timeout", "10",
+            "-f", "bestaudio[protocol^=http][protocol!*=m3u8]/bestaudio[ext=mp3]/bestaudio/best",
+            target
+        ];
+        const child = spawn(getYtDlpBinary(), args);
+        let stdout = "";
+        let stderr = "";
+        let settled = false;
+
+        const timer = setTimeout(() => {
+            if (settled) return;
+            settled = true;
+            try { child.kill("SIGKILL"); } catch (_) {}
+            reject(new Error("SoundCloud resolve timed out"));
+        }, 16000);
+
+        child.stdout.on("data", (chunk) => { stdout += chunk.toString(); });
+        child.stderr.on("data", (chunk) => { stderr = (stderr + chunk.toString()).slice(-1024); });
+        child.on("error", (err) => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            reject(err);
+        });
+        child.on("close", (code) => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            const jsonLine = stdout.split(/\r?\n/).find(l => l.trim().startsWith("{"));
+            if (jsonLine) {
+                try {
+                    const obj = JSON.parse(jsonLine);
+                    const streamUrl = obj.url || "";
+                    if (streamUrl.startsWith("http")) {
+                        const protocol = String(obj.protocol || "");
+                        const isHls = protocol.includes("m3u8") || streamUrl.includes(".m3u8");
+                        return resolve({
+                            title: String(obj.title || "SoundCloud Track").trim(),
+                            uploader: String(obj.uploader || "SoundCloud").trim(),
+                            duration: Number(obj.duration) || 0,
+                            durationText: formatDurationSeconds(obj.duration),
+                            ext: String(obj.ext || "mp3"),
+                            abr: obj.abr ? Math.round(Number(obj.abr)) : null,
+                            protocol,
+                            isHls,
+                            isPreview: streamUrl.includes("/preview/"),
+                            webpageUrl: obj.webpage_url || target,
+                            streamUrl
+                        });
+                    }
+                } catch (_) {}
+            }
+            const errMsg = stderr.split(/\r?\n/).find(l => l.includes("ERROR:")) || `yt-dlp exit ${code}`;
+            reject(new Error(errMsg.slice(0, 150)));
+        });
+    });
+}
+
 /**
  * Main Search & Prepare Music Flow
  */
