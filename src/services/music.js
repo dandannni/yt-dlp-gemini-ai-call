@@ -3,7 +3,7 @@ import path from "path";
 import fs from "fs";
 import crypto from "crypto";
 import { CONFIG } from "../config.js";
-import { findMatchingTrackInGridFS } from "../db.js";
+import { findMatchingTrackInGridFS, listGridFSTracks } from "../db.js";
 import { recordFailure } from "./logger.js";
 
 export const musicQueue = new Map();
@@ -313,12 +313,64 @@ function formatDurationSeconds(sec) {
 }
 
 /**
+ * Find matching pre-packaged or GridFS tracks (DRM-free & instant) for web dashboard search/fallback
+ */
+export async function findVaultMatches(query, limit = 5) {
+    const clean = normalizeMusicQuery(query);
+    const tokens = clean.toLowerCase().replace(/[^a-z0-9\s]/g, " ").split(/\s+/).filter(t => t.length >= 2);
+    if (tokens.length === 0) return [];
+
+    const seen = new Set();
+    const matches = [];
+
+    const tryAdd = (filename, size = 0, source = "vault") => {
+        if (!filename || seen.has(filename)) return;
+        const norm = filename.toLowerCase().replace(/_/g, " ").replace(".mp3", "");
+        if (tokens.every(tok => norm.includes(tok))) {
+            seen.add(filename);
+            const displayTitle = filename
+                .replace(/\.mp3$/i, "")
+                .replace(/_/g, " ")
+                .replace(/\b\w/g, c => c.toUpperCase());
+            matches.push({
+                filename,
+                title: displayTitle,
+                length: size,
+                source
+            });
+        }
+    };
+
+    try {
+        const gridTracks = await listGridFSTracks();
+        for (const t of gridTracks) {
+            tryAdd(t.filename, t.length, t.source || "gridfs");
+            if (matches.length >= limit) return matches;
+        }
+    } catch (_) {}
+
+    const publicTracksDir = path.resolve("public/tracks");
+    if (fs.existsSync(publicTracksDir)) {
+        try {
+            for (const f of fs.readdirSync(publicTracksDir)) {
+                if (!f.endsWith(".mp3")) continue;
+                const stat = fs.statSync(path.resolve(publicTracksDir, f));
+                tryAdd(f, stat.size, "local_vault");
+                if (matches.length >= limit) break;
+            }
+        } catch (_) {}
+    }
+
+    return matches;
+}
+
+/**
  * Searches SoundCloud via yt-dlp scsearchN and returns structured track candidates
  */
-export function searchSoundCloudTracks(searchQuery, limit = 6) {
+export function searchSoundCloudTracks(searchQuery, limit = 8) {
     const clean = normalizeMusicQuery(searchQuery);
     if (!clean) return Promise.resolve([]);
-    const maxItems = Math.min(Math.max(1, Number(limit) || 6), 10);
+    const maxItems = Math.min(Math.max(1, Number(limit) || 8), 10);
 
     return new Promise((resolve, reject) => {
         const args = [
@@ -328,6 +380,7 @@ export function searchSoundCloudTracks(searchQuery, limit = 6) {
             "--force-ipv4",
             "--no-warnings",
             "--ignore-errors",
+            "--no-abort-on-error",
             "--socket-timeout", "10",
             `scsearch${maxItems}:${clean}`
         ];
@@ -370,6 +423,7 @@ export function searchSoundCloudTracks(searchQuery, limit = 6) {
                         uploader: String(obj.uploader || obj.channel || "SoundCloud").trim(),
                         duration,
                         durationText: formatDurationSeconds(duration),
+                        isLikelyPreview: duration > 0 && duration <= 31,
                         webpageUrl: url,
                         thumbnail: obj.thumbnail || null,
                         viewCount: Number(obj.view_count) || 0
@@ -384,14 +438,7 @@ export function searchSoundCloudTracks(searchQuery, limit = 6) {
     });
 }
 
-/**
- * Resolves a SoundCloud track webpage URL (or search query) into a playable audio stream URL + format metadata
- */
-export function resolveSoundCloudAudio(trackUrlOrQuery) {
-    const raw = String(trackUrlOrQuery || "").trim();
-    if (!raw) return Promise.reject(new Error("Missing SoundCloud URL or query"));
-    const target = /^https?:\/\//i.test(raw) ? raw : `scsearch1:${normalizeMusicQuery(raw)}`;
-
+function runSingleSoundCloudExtract(target) {
     return new Promise((resolve, reject) => {
         const args = [
             "--no-playlist",
@@ -446,15 +493,148 @@ export function resolveSoundCloudAudio(trackUrlOrQuery) {
                             isHls,
                             isPreview: streamUrl.includes("/preview/"),
                             webpageUrl: obj.webpage_url || target,
-                            streamUrl
+                            streamUrl,
+                            source: "soundcloud"
                         });
                     }
                 } catch (_) {}
             }
             const errMsg = stderr.split(/\r?\n/).find(l => l.includes("ERROR:")) || `yt-dlp exit ${code}`;
-            reject(new Error(errMsg.slice(0, 150)));
+            reject(new Error(errMsg.slice(0, 160)));
         });
     });
+}
+
+function guessTitleFromUrl(rawUrl) {
+    try {
+        const u = new URL(rawUrl);
+        return u.pathname
+            .split("/")
+            .filter(Boolean)
+            .slice(-2)
+            .join(" ")
+            .replace(/[-_]+/g, " ")
+            .trim();
+    } catch (_) {
+        return "";
+    }
+}
+
+/**
+ * Resolves a SoundCloud track (or falls back automatically when DRM-protected!)
+ * Fallback chain:
+ *   1) Requested SoundCloud URL
+ *   2) Vault / GridFS / public/tracks exact match
+ *   3) Non-DRM SoundCloud alternate upload (scsearch8 skipping DRM & 30s previews)
+ *   4) YouTube audio extraction (via server FFmpeg stream proxy)
+ */
+export async function resolveSoundCloudAudio(trackUrlOrQuery, fallbackTitle = "") {
+    const raw = String(trackUrlOrQuery || "").trim();
+    const isUrl = /^https?:\/\//i.test(raw);
+    const searchTitle = normalizeMusicQuery(fallbackTitle || (isUrl ? guessTitleFromUrl(raw) : raw));
+
+    if (!raw && !searchTitle) {
+        throw new Error("Missing SoundCloud URL or query");
+    }
+
+    let firstErr = null;
+    if (isUrl) {
+        try {
+            const direct = await runSingleSoundCloudExtract(raw);
+            if (!direct.isPreview) return direct;
+            // If exact URL was only a 30s preview, keep it as last resort and look for a full non-DRM version!
+            firstErr = new Error("30s preview only");
+            const alt = await findPlayableFallback(searchTitle, direct);
+            return alt;
+        } catch (err) {
+            firstErr = err;
+            console.warn(`[Music/Web] ⚠️ Direct SoundCloud extract failed (${err.message}). Trying DRM-free fallbacks for "${searchTitle}"...`);
+        }
+    }
+
+    return findPlayableFallback(searchTitle, null, firstErr);
+}
+
+async function findPlayableFallback(searchTitle, previewCandidate = null, firstErr = null) {
+    if (searchTitle) {
+        // 1. Vault / GridFS / public/tracks (DRM-free, instant)
+        const vaultHits = await findVaultMatches(searchTitle, 1);
+        if (vaultHits.length > 0) {
+            return {
+                title: vaultHits[0].title,
+                uploader: "Voice OS Vault",
+                duration: 0,
+                durationText: "",
+                ext: "mp3",
+                abr: 64,
+                protocol: "https",
+                isHls: false,
+                isPreview: false,
+                source: "vault",
+                vaultFilename: vaultHits[0].filename,
+                fallbackNotice: firstErr ? "DRM-free Vault match" : null
+            };
+        }
+
+        // 2. Non-DRM SoundCloud alternate upload (skips DRM tracks via --ignore-errors)
+        try {
+            const scAlt = await extractSoundCloudStream(searchTitle);
+            if (scAlt && scAlt.url && !scAlt.url.includes("/preview/")) {
+                const isHls = scAlt.url.includes(".m3u8");
+                return {
+                    title: scAlt.title || searchTitle,
+                    uploader: "SoundCloud (Non-DRM Alternate)",
+                    duration: 0,
+                    durationText: "",
+                    ext: "mp3",
+                    abr: null,
+                    protocol: isHls ? "m3u8" : "https",
+                    isHls,
+                    isPreview: false,
+                    webpageUrl: scAlt.url,
+                    streamUrl: scAlt.url,
+                    source: "soundcloud_alt",
+                    fallbackNotice: firstErr ? "Auto-switched to non-DRM SoundCloud upload" : null
+                };
+            }
+        } catch (_) {}
+
+        // 3. YouTube audio fallback (streamed via server FFmpeg proxy to bypass IP lock)
+        for (const [qTry, clientArgs] of [
+            [searchTitle, ["--extractor-args", "youtube:player_client=ios,android,tv"]],
+            [`${searchTitle} audio`, ["--extractor-args", "youtube:player_client=tv_embedded,web_embedded"]]
+        ]) {
+            try {
+                const yt = await extractStreamUrl(qTry, clientArgs);
+                if (yt && yt.url) {
+                    return {
+                        title: yt.title || searchTitle,
+                        uploader: "YouTube Audio Fallback",
+                        duration: 0,
+                        durationText: "",
+                        ext: "mp3",
+                        abr: 64,
+                        protocol: "https",
+                        isHls: true, // Always proxy YouTube through server FFmpeg (avoids googlevideo IP-lock 403!)
+                        isPreview: false,
+                        webpageUrl: yt.url,
+                        streamUrl: yt.url,
+                        source: "youtube",
+                        fallbackNotice: firstErr ? "SoundCloud track was DRM-protected; switched to YouTube audio" : null
+                    };
+                }
+            } catch (_) {}
+        }
+    }
+
+    if (previewCandidate) {
+        return {
+            ...previewCandidate,
+            fallbackNotice: "Only 30s SoundCloud preview was available"
+        };
+    }
+
+    throw firstErr || new Error("No playable non-DRM stream found");
 }
 
 /**

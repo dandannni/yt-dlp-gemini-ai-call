@@ -215,6 +215,44 @@ export async function analyzeAudioIntent(base64Audio, preferredModel = "gemini-2
 }
 
 /**
+ * Sanitizes stored chat_history for Gemini startChat():
+ * - Keeps only valid { role: "user"|"model", parts: [{ text }] } entries
+ * - Ensures history begins with "user", strictly alternates user/model, and ends with "model"
+ */
+export function sanitizeGeminiHistory(rawTurns = []) {
+    const cleaned = [];
+    for (const t of Array.isArray(rawTurns) ? rawTurns : []) {
+        const role = t?.role === "model" ? "model" : (t?.role === "user" ? "user" : null);
+        const text = (t?.parts || []).map(p => String(p?.text || "")).join("\n").trim();
+        if (!role || !text) continue;
+        if (cleaned.length === 0 && role !== "user") continue; // Gemini requires starting with 'user'
+        if (cleaned.length > 0 && cleaned[cleaned.length - 1].role === role) {
+            // Merge consecutive same-role entries so roles strictly alternate
+            cleaned[cleaned.length - 1].parts[0].text += `\n${text}`;
+        } else {
+            cleaned.push({ role, parts: [{ text }] });
+        }
+    }
+    if (cleaned.length > 0 && cleaned[cleaned.length - 1].role !== "model") {
+        cleaned.pop(); // Previous history before new user message must end with 'model'
+    }
+    return cleaned;
+}
+
+function extractGeminiResponseText(result) {
+    try {
+        const t = result?.response?.text?.();
+        if (t && t.trim()) return t.trim();
+    } catch (_) {}
+    const parts = result?.response?.candidates?.[0]?.content?.parts;
+    if (Array.isArray(parts)) {
+        const joined = parts.map(p => p?.text || "").filter(Boolean).join("\n").trim();
+        if (joined) return joined;
+    }
+    return "";
+}
+
+/**
  * Conversational Chat with Gemini (with Google Search Grounding & Persistent History)
  * Rotates across all 3 configured Gemini API keys with multi-model fallback on 429
  */
@@ -234,84 +272,107 @@ export async function chatWithGemini(phone, userInputText, customHistory = null,
             ? "No GEMINI_API_KEY configured on the server yet."
             : "לא הוגדר מפתח GEMINI_API_KEY בשרת.";
         return options.webMode
-            ? { reply: noKeyMsg, model: preferredModel, preset: presetKey, keyUsed: null, groundingSources: [], error: true }
+            ? { reply: noKeyMsg, model: preferredModel, preset: presetKey, keyUsed: null, groundingSources: [], error: true, errorDetail: "Missing GEMINI_API_KEY" }
             : noKeyMsg;
     }
 
-    await saveChatHistory(phone, "user", userInputText);
-    const history = customHistory || (await getUser(phone)).chat_history || [];
+    const baseTurns = customHistory || user.chat_history || [];
+    const prevTurns = options.webMode
+        ? sanitizeGeminiHistory(baseTurns)
+        : sanitizeGeminiHistory(baseTurns.slice(-16));
+
+    if (!options.webMode) {
+        await saveChatHistory(phone, "user", userInputText);
+    }
 
     const modelsToTry = [
         preferredModel,
         "gemini-2.5-flash",
-        "gemini-2.5-pro",
-        "gemini-2.0-flash"
+        "gemini-2.0-flash",
+        "gemini-2.5-pro"
     ].filter((m, idx, arr) => m && !m.includes("1.5") && arr.indexOf(m) === idx);
 
-    console.log(`[Gemini] 💬 Chatting with model "${preferredModel}" across ${CONFIG.GEMINI_KEYS.length} keys...`);
+    console.log(`[Gemini] 💬 Chatting with model "${preferredModel}" across ${CONFIG.GEMINI_KEYS.length} keys (history turns=${prevTurns.length})...`);
 
+    let lastErrMsg = "";
     for (const modelName of modelsToTry) {
         for (let keyIdx = 0; keyIdx < CONFIG.GEMINI_KEYS.length; keyIdx++) {
             const key = CONFIG.GEMINI_KEYS[keyIdx];
             const genAI = new GoogleGenerativeAI(key);
 
-            try {
-                const model = genAI.getGenerativeModel({
-                    model: modelName,
-                    tools: [{ googleSearch: {} }],
-                    systemInstruction: systemPrompt
-                }, { apiVersion: "v1beta" });
-
-                const prevTurns = history.slice(0, -1);
-                const chat = model.startChat({ history: prevTurns });
-
-                const result = await chat.sendMessage(userInputText);
-                const rawReply = result.response.text() || "";
-                const replyText = options.webMode
-                    ? rawReply.trim()
-                    : rawReply.replace(/[*_#`]/g, "").trim();
-
-                const chunks = result.response.candidates?.[0]?.groundingMetadata?.groundingChunks || [];
-                const seenUris = new Set();
-                const groundingSources = [];
-                for (const c of chunks) {
-                    const uri = c?.web?.uri;
-                    const title = c?.web?.title;
-                    if (uri && !seenUris.has(uri)) {
-                        seenUris.add(uri);
-                        groundingSources.push({ title: title || uri, uri });
-                        if (groundingSources.length >= 5) break;
-                    }
-                }
-
-                console.log(`[Gemini] ✅ Reply generated from Key #${keyIdx + 1} (${modelName}) (${replyText.length} chars)`);
-                await saveChatHistory(phone, "model", replyText);
-                if (options.webMode) {
-                    return {
-                        reply: replyText,
+            for (const useSearch of [true, false]) {
+                try {
+                    const modelCfg = {
                         model: modelName,
-                        preset: presetKey,
-                        keyUsed: keyIdx + 1,
-                        groundingSources,
-                        error: false
+                        systemInstruction: systemPrompt
                     };
+                    if (useSearch) modelCfg.tools = [{ googleSearch: {} }];
+
+                    const model = genAI.getGenerativeModel(modelCfg, { apiVersion: "v1beta" });
+                    const chat = model.startChat({ history: prevTurns });
+
+                    const result = await Promise.race([
+                        chat.sendMessage(userInputText),
+                        new Promise((_, reject) => setTimeout(() => reject(new Error("Gemini request timeout (18s)")), 18000))
+                    ]);
+                    const rawReply = extractGeminiResponseText(result);
+                    if (!rawReply) {
+                        throw new Error("Empty model response");
+                    }
+                    const replyText = options.webMode
+                        ? rawReply.trim()
+                        : rawReply.replace(/[*_#`]/g, "").trim();
+
+                    const chunks = result.response.candidates?.[0]?.groundingMetadata?.groundingChunks || [];
+                    const seenUris = new Set();
+                    const groundingSources = [];
+                    for (const c of chunks) {
+                        const uri = c?.web?.uri;
+                        const title = c?.web?.title;
+                        if (uri && !seenUris.has(uri)) {
+                            seenUris.add(uri);
+                            groundingSources.push({ title: title || uri, uri });
+                            if (groundingSources.length >= 5) break;
+                        }
+                    }
+
+                    console.log(`[Gemini] ✅ Reply generated from Key #${keyIdx + 1} (${modelName}, search=${useSearch}) (${replyText.length} chars)`);
+                    if (options.webMode) {
+                        await saveChatHistory(phone, "user", userInputText);
+                    }
+                    await saveChatHistory(phone, "model", replyText);
+                    if (options.webMode) {
+                        return {
+                            reply: replyText,
+                            model: modelName,
+                            preset: presetKey,
+                            keyUsed: keyIdx + 1,
+                            groundingSources,
+                            error: false
+                        };
+                    }
+                    return replyText;
+                } catch (e) {
+                    const msg = String(e?.message || e);
+                    lastErrMsg = msg.slice(0, 160);
+                    if (msg.includes("429")) {
+                        console.warn(`[Gemini] ⚠️ 429 Quota on Key #${keyIdx + 1} (${modelName}). Rotating to next key...`);
+                        break; // Skip non-search retry for same 429 key/model; move to next key
+                    }
+                    if (useSearch && (msg.includes("400") || msg.toLowerCase().includes("search") || msg.toLowerCase().includes("tool"))) {
+                        console.warn(`[Gemini] ⚠️ Grounding tool error on ${modelName}, retrying without search...`);
+                        continue;
+                    }
+                    console.error(`[Gemini] ❌ Chat error (Key #${keyIdx + 1}, ${modelName}):`, msg.slice(0, 120));
+                    break;
                 }
-                return replyText;
-            } catch (e) {
-                if (e.message.includes("429")) {
-                    console.warn(`[Gemini] ⚠️ 429 Quota on Key #${keyIdx + 1} (${modelName}). Rotating to next key...`);
-                    continue;
-                }
-                console.error(`[Gemini] ❌ Chat error (Key #${keyIdx + 1}, ${modelName}):`, e.message.slice(0, 80));
             }
         }
     }
 
     const fallbackMsg = isEn
-        ? (CONFIG.GEMINI_KEYS.length === 0
-            ? "No GEMINI_API_KEY configured on the server yet."
-            : "I apologize, I encountered a temporary network issue. Please ask again in a moment.")
-        : "סליחה, נתקלתי בבעיה זמנית בחיבור. אנא נסה שוב בעוד רגע.";
+        ? `I couldn't reach Gemini right now (${lastErrMsg || "temporary quota or network issue"}).`
+        : `לא הצלחתי להתחבר ל-Gemini כרגע (${lastErrMsg || "בעיית מכסה או רשת זמנית"}).`;
 
     if (options.webMode) {
         return {
@@ -320,7 +381,8 @@ export async function chatWithGemini(phone, userInputText, customHistory = null,
             preset: presetKey,
             keyUsed: null,
             groundingSources: [],
-            error: true
+            error: true,
+            errorDetail: lastErrMsg
         };
     }
     return fallbackMsg;

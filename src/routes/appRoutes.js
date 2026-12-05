@@ -56,7 +56,8 @@ import {
 } from "../services/podcasts.js";
 import {
     searchSoundCloudTracks,
-    resolveSoundCloudAudio
+    resolveSoundCloudAudio,
+    findVaultMatches
 } from "../services/music.js";
 import { VOICES } from "../services/tts.js";
 import {
@@ -79,6 +80,24 @@ const MAX_PREVIEW_TOTAL_BYTES = 512 * 1024; // 512 KB hard cap per previewed tra
 const MAX_PREVIEW_CHUNK_BYTES = 256 * 1024; // 256 KB max per Range chunk
 
 let activeUploadTranscode = Promise.resolve();
+const proxyStreamTokens = new Map(); // token -> { streamUrl, expiresAt }
+
+function issueProxyStreamToken(streamUrl) {
+    const now = Date.now();
+    for (const [k, v] of proxyStreamTokens.entries()) {
+        if (v.expiresAt < now) proxyStreamTokens.delete(k);
+    }
+    while (proxyStreamTokens.size >= 40) {
+        const oldest = proxyStreamTokens.keys().next().value;
+        proxyStreamTokens.delete(oldest);
+    }
+    const token = crypto.randomBytes(12).toString("hex");
+    proxyStreamTokens.set(token, {
+        streamUrl,
+        expiresAt: now + 15 * 60 * 1000
+    });
+    return token;
+}
 
 function asyncHandler(fn) {
     return (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
@@ -932,19 +951,76 @@ router.get("/api/podcasts/stream", appMiddleware, asyncHandler(async (req, res) 
 }));
 
 // ------------------------------------------------------------------------------
-// SoundCloud Search, Resolution, Likes & Playlists
+// SoundCloud Search, Vault Fallback, Resolution, Likes & Playlists
 // ------------------------------------------------------------------------------
+router.get("/api/tracks/:filename/stream", appMiddleware, asyncHandler(async (req, res) => {
+    const rawName = String(req.params.filename || "");
+    const safeName = path.basename(rawName);
+    if (!safeName || safeName !== rawName || /[\\/\0]|\.\./.test(safeName) || !safeName.endsWith(".mp3")) {
+        return res.status(400).json({ error: "Invalid track filename" });
+    }
+    const source = await getTrackPreviewSource(safeName);
+    if (!source) return res.status(404).json({ error: "Track not found" });
+
+    const totalSize = source.size;
+    const range = req.headers.range;
+    if (range) {
+        const match = /^bytes=(\d+)-(\d*)$/i.exec(range.trim());
+        if (!match) {
+            res.setHeader("Content-Range", `bytes */${totalSize}`);
+            return res.status(416).end();
+        }
+        const start = parseInt(match[1], 10);
+        const requestedEnd = match[2] ? parseInt(match[2], 10) : totalSize - 1;
+        if (Number.isNaN(start) || start < 0 || start >= totalSize || requestedEnd < start) {
+            res.setHeader("Content-Range", `bytes */${totalSize}`);
+            return res.status(416).end();
+        }
+        const end = Math.min(requestedEnd, start + MAX_PREVIEW_CHUNK_BYTES - 1, totalSize - 1);
+        const chunkSize = (end - start) + 1;
+        res.writeHead(206, {
+            "Content-Range": `bytes ${start}-${end}/${totalSize}`,
+            "Accept-Ranges": "bytes",
+            "Content-Length": chunkSize,
+            "Content-Type": "audio/mpeg",
+            "Cache-Control": "private, max-age=300"
+        });
+        trackOutboundBytes(chunkSize);
+        const stream = openTrackPreviewStream(source, start, end);
+        req.on("close", () => stream.destroy());
+        stream.on("error", () => { if (!res.writableEnded) res.end(); });
+        return stream.pipe(res);
+    }
+
+    res.writeHead(200, {
+        "Content-Type": "audio/mpeg",
+        "Content-Length": totalSize,
+        "Accept-Ranges": "bytes",
+        "Cache-Control": "private, max-age=300"
+    });
+    trackOutboundBytes(totalSize);
+    const stream = openTrackPreviewStream(source, 0, totalSize - 1);
+    req.on("close", () => stream.destroy());
+    stream.on("error", () => { if (!res.writableEnded) res.end(); });
+    stream.pipe(res);
+}));
+
 router.get("/api/music/soundcloud/search", appMiddleware, asyncHandler(async (req, res) => {
     const phone = resolveTargetPhone(req);
     const q = String(req.query?.q || "").trim();
     if (!q) return res.status(400).json({ error: "Missing SoundCloud search query" });
-    const [results, user] = await Promise.all([
-        searchSoundCloudTracks(q, 6),
+    const [vaultMatches, scOutcome, user] = await Promise.all([
+        findVaultMatches(q, 5),
+        searchSoundCloudTracks(q, 8).catch((err) => ({ _err: err.message })),
         getUser(phone)
     ]);
+    const results = Array.isArray(scOutcome) ? scOutcome : [];
+    const searchError = scOutcome && scOutcome._err ? scOutcome._err : null;
     res.json({
         query: q,
+        vaultMatches,
         results,
+        searchError,
         likes: user.likes || [],
         music_history: user.music_history || [],
         playlists: Object.keys(user.playlists || {})
@@ -961,37 +1037,35 @@ router.post("/api/music/soundcloud/resolve", appMiddleware, asyncHandler(async (
     if (!rawUrl && !rawTitle) {
         return res.status(400).json({ error: "Provide SoundCloud track URL or title" });
     }
-    const resolved = await resolveSoundCloudAudio(rawUrl || rawTitle);
+    const resolved = await resolveSoundCloudAudio(rawUrl || rawTitle, rawTitle);
     await saveMusicHistory(phone, resolved.title || rawTitle || rawUrl);
+
+    if (resolved.source === "vault" && resolved.vaultFilename) {
+        return res.json({
+            ...resolved,
+            streamUrl: `/app/api/tracks/${encodeURIComponent(resolved.vaultFilename)}/stream`,
+            fallbackProxyUrl: null
+        });
+    }
+
+    const token = issueProxyStreamToken(resolved.streamUrl);
+    const proxyUrl = `/app/api/music/proxy-stream/${token}`;
     res.json({
         ...resolved,
-        fallbackProxyUrl: `/app/api/music/soundcloud/stream?url=${encodeURIComponent(resolved.webpageUrl || resolved.streamUrl)}`
+        streamUrl: resolved.source === "youtube" ? proxyUrl : resolved.streamUrl,
+        fallbackProxyUrl: proxyUrl
     });
 }));
 
-// FFmpeg 64kbps mono fallback stream for HLS-only SoundCloud tracks on Chrome/Android (capped at 240s)
-router.get("/api/music/soundcloud/stream", appMiddleware, asyncHandler(async (req, res) => {
-    const targetUrl = String(req.query?.url || "").trim();
-    if (!isAllowedSoundCloudHost(targetUrl)) {
-        return res.status(400).json({ error: "Invalid SoundCloud URL" });
-    }
-    const resolved = targetUrl.includes("sndcdn.com")
-        ? { streamUrl: targetUrl }
-        : await resolveSoundCloudAudio(targetUrl);
-
-    if (!isAllowedSoundCloudHost(resolved.streamUrl)) {
-        return res.status(400).json({ error: "Resolved stream host is not allowed" });
-    }
-
+function streamFfmpegMp3(req, res, inputUrl) {
     res.writeHead(200, {
         "Content-Type": "audio/mpeg",
         "Cache-Control": "no-store",
         "Transfer-Encoding": "chunked"
     });
-
     const ff = spawn("ffmpeg", [
         "-y",
-        "-i", resolved.streamUrl,
+        "-i", inputUrl,
         "-vn",
         "-t", "240",
         "-ac", "1",
@@ -1009,6 +1083,31 @@ router.get("/api/music/soundcloud/stream", appMiddleware, asyncHandler(async (re
     });
     ff.on("close", () => { if (!res.writableEnded) res.end(); });
     ff.on("error", () => { if (!res.writableEnded) res.end(); });
+}
+
+// FFmpeg 64kbps mono stream proxy using server-issued token (handles HLS SoundCloud & YouTube fallback safely)
+router.get("/api/music/proxy-stream/:token", appMiddleware, asyncHandler(async (req, res) => {
+    const entry = proxyStreamTokens.get(String(req.params.token || ""));
+    if (!entry || entry.expiresAt < Date.now() || !isSafeExternalUrl(entry.streamUrl)) {
+        return res.status(404).json({ error: "Stream session expired or invalid" });
+    }
+    streamFfmpegMp3(req, res, entry.streamUrl);
+}));
+
+// Keep legacy /soundcloud/stream alias for compatibility
+router.get("/api/music/soundcloud/stream", appMiddleware, asyncHandler(async (req, res) => {
+    const targetUrl = String(req.query?.url || "").trim();
+    if (!isAllowedSoundCloudHost(targetUrl)) {
+        return res.status(400).json({ error: "Invalid SoundCloud URL" });
+    }
+    const resolved = targetUrl.includes("sndcdn.com")
+        ? { streamUrl: targetUrl }
+        : await resolveSoundCloudAudio(targetUrl);
+
+    if (!isSafeExternalUrl(resolved.streamUrl)) {
+        return res.status(400).json({ error: "Resolved stream host is not allowed" });
+    }
+    streamFfmpegMp3(req, res, resolved.streamUrl);
 }));
 
 router.post("/api/music/like", appMiddleware, asyncHandler(async (req, res) => {

@@ -735,6 +735,8 @@ audio.preview-audio {
       voices: { ENGLISH: {}, HEBREW: {} },
       keysConfigured: 0,
       sending: false,
+      draft: "",
+      errorBanner: "",
       lastSources: [],
       summaryText: ""
     },
@@ -769,7 +771,9 @@ audio.preview-audio {
     },
     soundcloud: {
       query: "",
+      vaultMatches: [],
       results: [],
+      searchError: "",
       searching: false,
       resolvingUrl: null,
       playingTrack: null
@@ -1366,6 +1370,10 @@ audio.preview-audio {
 
     // Conversation Feed
     const feedBox = el("div", { class: "card", style: "gap:10px;" }, [
+      ch.errorBanner ? el("div", { class: "alert err" }, [
+        el("div", { style: "font-weight:700;", text: "Chat Error" }),
+        el("div", { style: "font-size:12px; margin-top:3px; word-break:break-word;", text: ch.errorBanner })
+      ]) : null,
       turns.length === 0
         ? el("div", { class: "muted", text: "No turns in active buffer. Ask anything in English or עברית — conversations sync with your phone calls." })
         : el("div", { class: "chat-stack chat-scroll", id: "chatFeedScroll" }, turns.map((t) => {
@@ -1382,24 +1390,38 @@ audio.preview-audio {
 
     // Chat Input Form
     const msgInput = el("textarea", { rows: 2, dir: "auto", placeholder: "Message Voice OS AI (English or עברית)...", disabled: ch.sending });
+    msgInput.value = ch.draft || "";
+    msgInput.addEventListener("input", () => { state.chat.draft = msgInput.value; });
     const sendBtn = el("button", { class: "btn-primary", type: "submit", disabled: ch.sending, text: ch.sending ? "Thinking..." : "Send Message" });
     const chatForm = el("form", { class: "card" }, [msgInput, sendBtn]);
 
     const submitChat = async () => {
       const text = msgInput.value.trim();
       if (!text || state.chat.sending) return;
+      const prevHistory = [...state.chat.chat_history];
       state.chat.sending = true;
-      state.chat.chat_history = [...state.chat.chat_history, { role: "user", parts: [{ text }] }];
+      state.chat.errorBanner = "";
+      state.chat.draft = "";
+      state.chat.chat_history = [...prevHistory, { role: "user", parts: [{ text }] }];
       state.chat.lastSources = [];
       msgInput.value = "";
       render();
       try {
         const res = await api(`/app/api/chat${phoneQuery()}`, { method: "POST", body: { message: text } });
-        state.chat.chat_history = res.chat_history || state.chat.chat_history;
-        state.chat.last_conversation = res.last_conversation || state.chat.last_conversation;
-        state.chat.lastSources = res.groundingSources || [];
-        if (res.error) showToast(res.reply || "AI error");
+        if (res.error) {
+          state.chat.chat_history = res.chat_history || prevHistory;
+          state.chat.draft = text;
+          state.chat.errorBanner = res.errorDetail ? `${res.reply} (${res.errorDetail})` : (res.reply || "Gemini request failed");
+          showToast(res.reply || "AI error");
+        } else {
+          state.chat.chat_history = res.chat_history || state.chat.chat_history;
+          state.chat.last_conversation = res.last_conversation || state.chat.last_conversation;
+          state.chat.lastSources = res.groundingSources || [];
+        }
       } catch (err) {
+        state.chat.chat_history = prevHistory;
+        state.chat.draft = text;
+        state.chat.errorBanner = err.message || "Chat request failed";
         showToast(err.message);
       } finally {
         state.chat.sending = false;
@@ -1736,10 +1758,13 @@ audio.preview-audio {
     if (!clean) return;
     state.soundcloud.query = clean;
     state.soundcloud.searching = true;
+    state.soundcloud.searchError = "";
     render();
     try {
       const res = await api(`/app/api/music/soundcloud/search?q=${encodeURIComponent(clean)}&phone=${encodeURIComponent(state.selectedPhone || "")}`);
+      state.soundcloud.vaultMatches = res.vaultMatches || [];
       state.soundcloud.results = res.results || [];
+      state.soundcloud.searchError = res.searchError || "";
       if (res.likes) state.library.likes = res.likes;
       if (res.music_history) state.library.music_history = res.music_history;
     } catch (err) {
@@ -1751,24 +1776,36 @@ audio.preview-audio {
   }
 
   async function playSoundCloudTrack(tr) {
-    state.soundcloud.resolvingUrl = tr.webpageUrl;
+    state.soundcloud.resolvingUrl = tr.webpageUrl || tr.filename || tr.title;
     render();
     try {
+      if (tr.filename) {
+        stopPreviewAudio();
+        state.soundcloud.playingTrack = {
+          title: tr.title,
+          uploader: "Voice OS Vault (DRM-Free)",
+          ext: "mp3",
+          source: "vault",
+          activeSrc: `/app/api/tracks/${encodeURIComponent(tr.filename)}/stream`,
+          usingProxy: false
+        };
+        showToast(`Playing Vault: ${tr.title}`);
+        return;
+      }
       const resolved = await api(`/app/api/music/soundcloud/resolve${phoneQuery()}`, {
         method: "POST",
-        body: { url: tr.webpageUrl, title: tr.title }
+        body: { url: tr.webpageUrl || "", title: tr.title }
       });
       const probe = document.createElement("audio");
       const canNativeHls = Boolean(probe.canPlayType && probe.canPlayType("application/vnd.apple.mpegurl"));
-      const useProxyDirectly = Boolean(resolved.isHls && !canNativeHls);
-      state.activePreviewFile = null;
-      state.podcasts.playingEpisode = null;
+      const forceProxy = resolved.source === "youtube" || Boolean(resolved.isHls && !canNativeHls);
+      stopPreviewAudio();
       state.soundcloud.playingTrack = {
         ...resolved,
-        activeSrc: useProxyDirectly ? resolved.fallbackProxyUrl : resolved.streamUrl,
-        usingProxy: useProxyDirectly
+        activeSrc: forceProxy && resolved.fallbackProxyUrl ? resolved.fallbackProxyUrl : resolved.streamUrl,
+        usingProxy: Boolean(forceProxy && resolved.fallbackProxyUrl)
       };
-      showToast(`Streaming: ${resolved.title}`);
+      showToast(resolved.fallbackNotice || `Streaming: ${resolved.title}`);
     } catch (err) {
       showToast(err.message);
     } finally {
@@ -1935,7 +1972,8 @@ audio.preview-audio {
         el("div", { class: "row wrap" }, [
           el("span", { class: "pill", text: pt.uploader || "SoundCloud" }),
           pt.durationText ? el("span", { class: "pill info", text: pt.durationText }) : null,
-          el("span", { class: "pill ok", text: pt.usingProxy ? "FFmpeg 64k Proxy" : `CDN Direct (${pt.ext || "mp3"}${pt.abr ? ` ${pt.abr}k` : ""})` }),
+          el("span", { class: "pill ok", text: pt.source === "vault" ? "Vault DRM-Free" : (pt.source === "youtube" ? "YouTube Audio (FFmpeg)" : (pt.usingProxy ? "FFmpeg 64k Proxy" : `CDN Direct (${pt.ext || "mp3"}${pt.abr ? ` ${pt.abr}k` : ""})`)) }),
+          pt.fallbackNotice ? el("span", { class: "pill warn", text: pt.fallbackNotice }) : null,
           pt.isPreview ? el("span", { class: "pill warn", text: "30s SC Preview" }) : null
         ]),
         audioEl
@@ -1944,14 +1982,47 @@ audio.preview-audio {
 
     // Search Results
     if (sc.searching) {
-      root.appendChild(el("div", { class: "card" }, el("div", { class: "muted", text: `Querying SoundCloud for "${sc.query}" via yt-dlp...` })));
+      root.appendChild(el("div", { class: "card" }, el("div", { class: "muted", text: `Searching Vault & SoundCloud for "${sc.query}"...` })));
       return;
+    }
+
+    if (sc.vaultMatches?.length > 0) {
+      root.appendChild(el("div", { class: "card" }, [
+        el("div", { class: "card-header" }, [
+          el("h2", { class: "card-title", text: `Vault Instant Matches (${sc.vaultMatches.length})` }),
+          el("span", { class: "pill ok", text: "Zero DRM" })
+        ]),
+        ...sc.vaultMatches.map(vm => el("div", { class: "item-card row-between wrap" }, [
+          el("div", { style: "flex:1; min-width:160px;" }, [
+            el("div", { style: "font-weight:700; font-size:13.5px;", text: vm.title }),
+            el("div", { class: "muted mono", style: "font-size:11px;", text: `${vm.filename} · ${fmtBytes(vm.length)}` })
+          ]),
+          el("button", {
+            class: "btn-primary btn-sm",
+            type: "button",
+            text: "▶ Play",
+            onclick: () => playSoundCloudTrack(vm)
+          })
+        ]))
+      ]));
+    }
+
+    if (sc.searchError) {
+      root.appendChild(el("div", { class: "card" }, [
+        el("div", { class: "alert err", text: `SoundCloud search notice: ${sc.searchError}` }),
+        el("button", {
+          class: "btn-primary btn-sm",
+          type: "button",
+          text: `▶ Try Direct / YouTube Fallback for "${sc.query}"`,
+          onclick: () => playSoundCloudTrack({ title: sc.query, webpageUrl: "" })
+        })
+      ]));
     }
 
     if (sc.results.length > 0) {
       const playlists = Object.keys(state.library.playlists || { Favorites: [] });
       const resCard = el("div", { class: "card" }, [
-        el("h2", { class: "card-title", text: `Results (${sc.results.length})` })
+        el("h2", { class: "card-title", text: `SoundCloud Results (${sc.results.length})` })
       ]);
       for (const tr of sc.results) {
         const isLiked = state.library.likes.includes(tr.title);
@@ -1974,7 +2045,10 @@ audio.preview-audio {
         resCard.appendChild(el("div", { class: "item-card" }, [
           el("div", { class: "row-between wrap" }, [
             el("div", { dir: "auto", style: "font-weight:700; font-size:14px; flex:1;", text: tr.title }),
-            tr.durationText ? el("span", { class: "pill info mono", text: tr.durationText }) : null
+            el("div", { class: "row" }, [
+              tr.isLikelyPreview ? el("span", { class: "pill warn", text: "30s / Auto-Fallback" }) : null,
+              tr.durationText ? el("span", { class: "pill info mono", text: tr.durationText }) : null
+            ])
           ]),
           el("div", { class: "muted", style: "font-size:12px;", text: `${tr.uploader || "SoundCloud"}${tr.viewCount ? ` · ${tr.viewCount.toLocaleString()} plays` : ""}` }),
           el("div", { class: "row wrap" }, [
