@@ -5,7 +5,7 @@ import crypto from "node:crypto";
 import net from "node:net";
 import { Readable } from "node:stream";
 import { spawn } from "node:child_process";
-import { CONFIG, normalizePhone } from "../config.js";
+import { CONFIG, normalizePhone, getGeminiKeySlotsStatus } from "../config.js";
 import {
     getDatabaseStatus,
     getUser,
@@ -374,6 +374,7 @@ router.get("/api/status", appMiddleware, asyncHandler(async (req, res) => {
             memoryRssMB: Number((mem.rss / (1024 * 1024)).toFixed(1)),
             heapUsedMB: Number((mem.heapUsed / (1024 * 1024)).toFixed(1)),
             geminiKeysCount: CONFIG.GEMINI_KEYS.length,
+            geminiKeySlots: getGeminiKeySlotsStatus(),
             twilioConfigured: Boolean(CONFIG.TWILIO_ACCOUNT_SID && CONFIG.TWILIO_AUTH_TOKEN)
         },
         userSummary: {
@@ -485,7 +486,8 @@ router.get("/api/chats", appMiddleware, asyncHandler(async (req, res) => {
         settings: user.settings || {},
         availableModels: AVAILABLE_MODELS,
         voices: VOICES,
-        keysConfigured: CONFIG.GEMINI_KEYS.length
+        keysConfigured: CONFIG.GEMINI_KEYS.length,
+        geminiKeySlots: getGeminiKeySlotsStatus()
     });
 }));
 
@@ -500,7 +502,8 @@ router.get("/api/chat", appMiddleware, asyncHandler(async (req, res) => {
         settings: user.settings || {},
         availableModels: AVAILABLE_MODELS,
         voices: VOICES,
-        keysConfigured: CONFIG.GEMINI_KEYS.length
+        keysConfigured: CONFIG.GEMINI_KEYS.length,
+        geminiKeySlots: getGeminiKeySlotsStatus()
     });
 }));
 

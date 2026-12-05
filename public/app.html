@@ -1104,9 +1104,16 @@ audio.preview-audio {
         el("span", { class: "pill info", text: `Uptime ${fmtUptime(rt.uptimeSeconds || 0)}` }),
         el("span", { class: "pill", text: `RAM ${rt.memoryRssMB ?? "?"} MB (Heap ${rt.heapUsedMB ?? "?"})` }),
         el("span", { class: "pill", text: `Node ${rt.nodeVersion || "?"}` }),
-        el("span", { class: `pill ${(rt.geminiKeysCount || 0) > 0 ? "ok" : "warn"}`, text: `Gemini Keys: ${rt.geminiKeysCount ?? 0}` }),
+        el("span", { class: `pill ${(rt.geminiKeysCount || 0) > 0 ? "ok" : "warn"}`, text: `Gemini Keys: ${rt.geminiKeysCount ?? 0}/6` }),
         el("span", { class: `pill ${rt.twilioConfigured ? "ok" : "warn"}`, text: rt.twilioConfigured ? "Twilio Ready" : "Twilio Local" })
       ]),
+      Array.isArray(rt.geminiKeySlots) ? el("div", { class: "row wrap" }, rt.geminiKeySlots.map(s =>
+        el("span", {
+          class: `pill ${s.configured ? "ok" : ""}`,
+          title: s.envName,
+          text: `K${s.slot}: ${s.configured ? "ON" : "OFF"}`
+        })
+      )) : null,
       el("div", {}, [
         el("div", { class: "row-between", style: "margin-bottom:6px; font-size:12.5px;" }, [
           el("span", { text: "Outbound Bandwidth Egress" }),
@@ -1310,7 +1317,7 @@ audio.preview-audio {
           el("h2", { class: "card-title", text: "AI Assistant (Search Grounded)" })
         ]),
         el("div", { class: "row" }, [
-          el("span", { class: `pill ${ch.keysConfigured > 0 ? "ok" : "warn"}`, text: `${ch.keysConfigured} Keys` }),
+          el("span", { class: `pill ${ch.keysConfigured > 0 ? "ok" : "warn"}`, text: `${ch.keysConfigured}/6 Keys` }),
           el("span", { class: "pill info", text: `${turns.length}/16 Turns` })
         ])
       ]),

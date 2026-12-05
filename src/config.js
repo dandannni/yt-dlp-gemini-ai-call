@@ -12,6 +12,42 @@ try {
 
 const explicitPublicUrl = (process.env.PUBLIC_URL || process.env.RENDER_EXTERNAL_URL || "").trim().replace(/\/$/, "");
 
+const GEMINI_KEY_ENV_NAMES = [
+    "GEMINI_API_KEY",
+    "GEMINI_API_KEY_2",
+    "GEMINI_API_KEY_3",
+    "GEMINI_API_KEY_4",
+    "GEMINI_API_KEY_5",
+    "GEMINI_API_KEY_6"
+];
+
+function collectGeminiKeys() {
+    const raw = [
+        process.env.GEMINI_API_KEY,
+        process.env.GEMINI_API_KEY_1,
+        process.env.GEMINI_API_KEY_2,
+        process.env.GEMINI_API_KEY_3,
+        process.env.GEMINI_API_KEY_4,
+        process.env.GEMINI_API_KEY_5,
+        process.env.GEMINI_API_KEY_6,
+        ...(process.env.GEMINI_API_KEYS ? process.env.GEMINI_API_KEYS.split(",") : [])
+    ];
+    return Array.from(new Set(raw.map(k => (k || "").trim()).filter(Boolean)));
+}
+
+export function getGeminiKeySlotsStatus() {
+    return GEMINI_KEY_ENV_NAMES.map((envName, idx) => {
+        const val = idx === 0
+            ? (process.env.GEMINI_API_KEY || process.env.GEMINI_API_KEY_1 || "").trim()
+            : (process.env[envName] || "").trim();
+        return {
+            slot: idx + 1,
+            envName,
+            configured: Boolean(val)
+        };
+    });
+}
+
 export const CONFIG = {
     PORT: process.env.PORT || 3000,
     LOCKED_BASE_URL: Boolean(explicitPublicUrl),
@@ -26,11 +62,7 @@ export const CONFIG = {
         "+972528263032",
         "+972583230268"
     ],
-    GEMINI_KEYS: [
-        process.env.GEMINI_API_KEY,
-        process.env.GEMINI_API_KEY_2,
-        process.env.GEMINI_API_KEY_3
-    ].filter(Boolean),
+    GEMINI_KEYS: collectGeminiKeys(),
     MONGODB_URI: process.env.MONGODB_URI !== undefined ? process.env.MONGODB_URI : "mongodb+srv://daniellevyil_db_user:7vR9tmgRNhnsVKnu@cluster0.4puoaho.mongodb.net"
 };
 

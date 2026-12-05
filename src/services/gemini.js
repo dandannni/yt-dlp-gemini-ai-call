@@ -2,6 +2,24 @@ import { GoogleGenerativeAI } from "@google/generative-ai";
 import { CONFIG } from "../config.js";
 import { saveChatHistory, getUser } from "../db.js";
 
+// Short-lived per-(keyIndex:model) 429 cooldown so multi-key rotation skips quota-exhausted keys quickly
+const keyModelCooldowns = new Map();
+const COOLDOWN_429_MS = 60 * 1000;
+
+function isKeyInCooldown(keyIdx, modelName) {
+    const until = keyModelCooldowns.get(`${keyIdx}:${modelName}`);
+    if (!until) return false;
+    if (Date.now() >= until) {
+        keyModelCooldowns.delete(`${keyIdx}:${modelName}`);
+        return false;
+    }
+    return true;
+}
+
+function markKeyCooldown(keyIdx, modelName) {
+    keyModelCooldowns.set(`${keyIdx}:${modelName}`, Date.now() + COOLDOWN_429_MS);
+}
+
 export const SYSTEM_PRESETS = {
     default: `You are a highly intelligent phone assistant with access to Google Search. 
 Conduct research to find accurate answers. Synthesize your findings into a natural, conversational response. 
@@ -297,6 +315,7 @@ export async function chatWithGemini(phone, userInputText, customHistory = null,
     let lastErrMsg = "";
     for (const modelName of modelsToTry) {
         for (let keyIdx = 0; keyIdx < CONFIG.GEMINI_KEYS.length; keyIdx++) {
+            if (isKeyInCooldown(keyIdx, modelName)) continue;
             const key = CONFIG.GEMINI_KEYS[keyIdx];
             const genAI = new GoogleGenerativeAI(key);
 
@@ -313,7 +332,7 @@ export async function chatWithGemini(phone, userInputText, customHistory = null,
 
                     const result = await Promise.race([
                         chat.sendMessage(userInputText),
-                        new Promise((_, reject) => setTimeout(() => reject(new Error("Gemini request timeout (18s)")), 18000))
+                        new Promise((_, reject) => setTimeout(() => reject(new Error("Gemini request timeout (15s)")), 15000))
                     ]);
                     const rawReply = extractGeminiResponseText(result);
                     if (!rawReply) {
@@ -356,7 +375,8 @@ export async function chatWithGemini(phone, userInputText, customHistory = null,
                     const msg = String(e?.message || e);
                     lastErrMsg = msg.slice(0, 160);
                     if (msg.includes("429")) {
-                        console.warn(`[Gemini] ⚠️ 429 Quota on Key #${keyIdx + 1} (${modelName}). Rotating to next key...`);
+                        markKeyCooldown(keyIdx, modelName);
+                        console.warn(`[Gemini] ⚠️ 429 Quota on Key #${keyIdx + 1} (${modelName}). Cooldown 60s, rotating...`);
                         break; // Skip non-search retry for same 429 key/model; move to next key
                     }
                     if (useSearch && (msg.includes("400") || msg.toLowerCase().includes("search") || msg.toLowerCase().includes("tool"))) {
@@ -371,8 +391,8 @@ export async function chatWithGemini(phone, userInputText, customHistory = null,
     }
 
     const fallbackMsg = isEn
-        ? `I couldn't reach Gemini right now (${lastErrMsg || "temporary quota or network issue"}).`
-        : `לא הצלחתי להתחבר ל-Gemini כרגע (${lastErrMsg || "בעיית מכסה או רשת זמנית"}).`;
+        ? `I couldn't reach Gemini right now (${lastErrMsg || "all configured keys are in 60s 429 cooldown"}).`
+        : `לא הצלחתי להתחבר ל-Gemini כרגע (${lastErrMsg || "כל המפתחות בהמתנת מכסה של 60 שניות"}).`;
 
     if (options.webMode) {
         return {
