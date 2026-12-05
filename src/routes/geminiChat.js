@@ -16,6 +16,7 @@ import {
     chatWithGemini,
     summarizeChatSoFar
 } from "../services/gemini.js";
+import { liveExitTargets } from "../services/liveCall.js";
 import {
     getUser,
     saveChatHistory,
@@ -55,8 +56,8 @@ router.all("/menu", async (req, res) => {
     console.log(`[Chat] 🤖 [Call: ${req.body.CallSid}] Opening Chat Menu (Lang: ${isEn ? "English" : "Hebrew"})`);
 
     const prompt = isEn
-        ? "AI Assistant. Press 1 for a new chat, 2 to continue recent chat, 3 for saved chats, 4 for settings, Star for main menu."
-        : "שיחה עם בינה מלאכותית: 1 לשיחה חדשה, 2 להמשך שיחה מהיסטוריה, 3 לשיחות שמורות, 4 להגדרות, כוכבית לתפריט הראשי.";
+        ? "AI Assistant. Press 1 for a new chat, 2 to continue recent chat, 3 for saved chats, 4 for settings, 5 for live real-time call, Star for main menu."
+        : "שיחה עם בינה מלאכותית: 1 לשיחה חדשה, 2 להמשך שיחה מהיסטוריה, 3 לשיחות שמורות, 4 להגדרות, 5 לשיחה חיה בזמן אמת, כוכבית לתפריט הראשי.";
 
     await gatherPlayOrSay(
         r,
@@ -165,6 +166,12 @@ router.all("/menu-action", async (req, res) => {
     if (key === "4") {
         // Settings
         r.redirect(`${CONFIG.BASE_URL}/chat/settings`);
+        return res.type("text/xml").send(r.toString());
+    }
+
+    if (key === "5") {
+        // Real-Time Conversation Mode (Twilio Media Streams <-> Gemini Live WebSocket)
+        r.redirect(`${CONFIG.BASE_URL}/chat/live-call`);
         return res.type("text/xml").send(r.toString());
     }
 
@@ -387,6 +394,7 @@ router.all("/play-reply", async (req, res) => {
     const g = r.gather({
         input: "dtmf",
         numDigits: 1,
+        finishOnKey: "",
         action: `${CONFIG.BASE_URL}/chat/post-reply-action`,
         method: "POST",
         timeout: 2
@@ -861,6 +869,44 @@ router.all("/models-action", async (req, res) => {
     }
 
     r.redirect(`${CONFIG.BASE_URL}/chat/settings`);
+    res.type("text/xml").send(r.toString());
+});
+
+/**
+ * Real-Time Gemini Live Conversation Mode (Twilio Media Streams)
+ */
+router.all("/live-call", async (req, res) => {
+    const r = new VoiceResponse();
+    const caller = req.body.From || "";
+    const callSid = req.body.CallSid || "";
+    const user = await getUser(caller);
+    const isEn = user.settings?.language !== "he";
+    const ttsOpts = getUserTtsOptions(user);
+
+    const wsBase = CONFIG.BASE_URL.replace(/^https:/i, "wss:").replace(/^http:/i, "ws:");
+    const wsUrl = `${wsBase}/media-stream?caller=${encodeURIComponent(caller)}&callSid=${encodeURIComponent(callSid)}`;
+
+    const intro = isEn
+        ? "Connecting live voice mode. Start speaking anytime, interrupt whenever you want, and press star when finished."
+        : "מתחבר לשיחה חיה בזמן אמת. דבר חופשי בכל רגע, והקש כוכבית לסיום.";
+    const ttsFile = await generateTTS(intro, { ...ttsOpts, isDynamic: false });
+    if (ttsFile) {
+        r.play(`${CONFIG.BASE_URL}/audio/${ttsFile}`);
+    }
+
+    const connect = r.connect();
+    connect.stream({ url: wsUrl });
+
+    r.redirect(`${CONFIG.BASE_URL}/chat/live-exit`);
+    res.type("text/xml").send(r.toString());
+});
+
+router.all("/live-exit", (req, res) => {
+    const r = new VoiceResponse();
+    const callSid = req.body.CallSid;
+    const target = (callSid && liveExitTargets.get(callSid)) || "/chat/menu";
+    if (callSid) liveExitTargets.delete(callSid);
+    r.redirect(`${CONFIG.BASE_URL}${target}`);
     res.type("text/xml").send(r.toString());
 });
 

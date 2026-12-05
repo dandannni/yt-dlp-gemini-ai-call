@@ -14,7 +14,8 @@ import {
     downloadTwilioRecording,
     analyzeAudioIntent,
     chatWithGemini,
-    summarizeNewsBriefing
+    summarizeNewsBriefing,
+    getTransitDirectionsSteps
 } from "../services/gemini.js";
 import { searchAndDownloadMusic, normalizeMusicQuery } from "../services/music.js";
 import { getNewsByChannel, getMultiChannelHeadlinesText, NEWS_CHANNELS } from "../services/news.js";
@@ -23,7 +24,9 @@ import {
     PODCAST_CATALOG,
     getPodcastEpisodes,
     getPodcastEpisodesByFeedUrl,
-    searchITunesPodcasts
+    searchITunesPodcasts,
+    searchYouTubeChannels,
+    getYouTubeChannelVideos
 } from "../services/podcasts.js";
 import { getPodcastSession, startPodcastEpisodePlayback } from "./podcastRoutes.js";
 import { FEATURED_ALBUMS, openAlbumById } from "./albumRoutes.js";
@@ -45,6 +48,7 @@ const VoiceResponse = twilio.twiml.VoiceResponse;
 
 const voiceCmdQueue = new Map(); // callSid -> { status, resolved, startTime }
 const notesSessions = new Map(); // callSid -> { index }
+const transitSessions = new Map(); // callSid -> { query, steps, index }
 
 const PODCAST_ALIASES = [
     { id: 1, patterns: [/osim\s*historia/i, /historia/i, /history/i, /עושים היסטוריה/i] },
@@ -184,6 +188,22 @@ async function prepareVoiceCommandAsync(callSid, caller, recordingUrl, user) {
                     }
                 }
             }
+        } else if (intent === "youtube") {
+            const ytList = user.youtube_channels || [];
+            const lowerQ = query.toLowerCase();
+            const subMatch = ytList.find(c => c.title.toLowerCase().includes(lowerQ) || lowerQ.includes(c.title.toLowerCase()));
+            if (subMatch) {
+                payload.ytChannel = subMatch;
+                payload.ytVideos = await getYouTubeChannelVideos(subMatch.channelId, subMatch.title);
+            } else {
+                const foundYt = await searchYouTubeChannels(query, 2);
+                if (foundYt.length > 0) {
+                    payload.ytChannel = foundYt[0];
+                    payload.ytVideos = await getYouTubeChannelVideos(foundYt[0].channelId, foundYt[0].title);
+                }
+            }
+        } else if (intent === "transit") {
+            payload.transitSteps = await getTransitDirectionsSteps(query, lang, user.settings?.model);
         } else if (intent === "album") {
             payload.album = matchFeaturedAlbum(query);
         } else if (intent === "chat") {
@@ -305,7 +325,36 @@ router.all("/wait-loop", async (req, res) => {
     }
 
     voiceCmdQueue.delete(callSid);
-    const { intent, query, action, channelId, spokenText, items, mode, podcastId, podcastTitle, feedUrl, episodes, itunesMatch, album, replyText, replyFile } = job.payload;
+    const { intent, query, action, channelId, spokenText, items, mode, podcastId, podcastTitle, feedUrl, episodes, itunesMatch, ytChannel, ytVideos, transitSteps, album, replyText, replyFile } = job.payload;
+
+    // 0a. Transit & Directions Step-by-Step Guide
+    if (intent === "transit") {
+        transitSessions.set(callSid, {
+            query,
+            steps: Array.isArray(transitSteps) && transitSteps.length ? transitSteps : ["No directions found."],
+            index: 0
+        });
+        r.redirect(`${CONFIG.BASE_URL}/voice-command/transit-read`);
+        return res.type("text/xml").send(r.toString());
+    }
+
+    // 0b. YouTube Audio Channel Direct Jump
+    if (intent === "youtube") {
+        if (ytChannel && ytVideos?.length > 0) {
+            const podSession = getPodcastSession(callSid);
+            podSession.podcastId = null;
+            podSession.podcastTitle = ytChannel.title;
+            podSession.feedUrl = `https://www.youtube.com/feeds/videos.xml?channel_id=${ytChannel.channelId}`;
+            podSession.episodes = ytVideos;
+            podSession.epIndex = 0;
+            const msg = isEn ? `Opening YouTube channel ${ytChannel.title}.` : `פותח ערוץ יוטיוב ${ytChannel.title}.`;
+            await playInterruptible(r, msg, `${CONFIG.BASE_URL}/podcasts/browse`, ttsOpts);
+            r.redirect(`${CONFIG.BASE_URL}/podcasts/browse`);
+            return res.type("text/xml").send(r.toString());
+        }
+        r.redirect(`${CONFIG.BASE_URL}/youtube/menu`);
+        return res.type("text/xml").send(r.toString());
+    }
 
     // 1. News & Daily Briefing
     if (intent === "news") {
@@ -575,6 +624,69 @@ router.all("/notes-action", async (req, res) => {
     }
 
     r.redirect(`${CONFIG.BASE_URL}/voice-command/notes-browse`);
+    res.type("text/xml").send(r.toString());
+});
+
+/**
+ * Transit & Directions Step-by-Step Guide: /voice-command/transit-read & /transit-action
+ */
+router.all("/transit-read", async (req, res) => {
+    const r = new VoiceResponse();
+    const callSid = req.body.CallSid;
+    const user = await getUser(req.body.From);
+    const isEn = user.settings?.language !== "he";
+    const ttsOpts = getUserTtsOptions(user);
+    const ts = transitSessions.get(callSid);
+
+    if (!ts || !ts.steps?.length) {
+        r.redirect(`${CONFIG.BASE_URL}/twiml`);
+        return res.type("text/xml").send(r.toString());
+    }
+
+    const stepText = ts.steps[ts.index];
+    const stepVoice = isHebrewText(stepText) ? ttsOpts.hebrew_voice : ttsOpts.english_voice;
+    const segments = isEn
+        ? [
+            { text: `Step ${ts.index + 1} of ${ts.steps.length}.`, voice: ttsOpts.english_voice },
+            { text: stepText, voice: stepVoice },
+            { text: "Press 6 for next step, 4 to repeat or go back, Star for main menu.", voice: ttsOpts.english_voice }
+        ]
+        : [
+            { text: `צעד ${ts.index + 1} מתוך ${ts.steps.length}.`, voice: ttsOpts.hebrew_voice },
+            { text: stepText, voice: stepVoice },
+            { text: "לחץ 6 לצעד הבא, 4 לחזרה, כוכבית לתפריט הראשי.", voice: ttsOpts.hebrew_voice }
+        ];
+
+    await gatherSegmentsOrSay(r, segments, `${CONFIG.BASE_URL}/voice-command/transit-action`, 1, 12, { ...ttsOpts, isDynamic: true });
+    r.redirect(`${CONFIG.BASE_URL}/twiml`);
+    res.type("text/xml").send(r.toString());
+});
+
+router.all("/transit-action", async (req, res) => {
+    const r = new VoiceResponse();
+    const ts = transitSessions.get(req.body.CallSid);
+    const key = req.body.Digits;
+
+    if (key === "#") {
+        r.redirect(`${CONFIG.BASE_URL}/voice-command`);
+        return res.type("text/xml").send(r.toString());
+    }
+    if (key === "*" || !ts?.steps?.length) {
+        r.redirect(`${CONFIG.BASE_URL}/twiml`);
+        return res.type("text/xml").send(r.toString());
+    }
+    if (key === "6") {
+        if (ts.index < ts.steps.length - 1) ts.index++;
+        r.redirect(`${CONFIG.BASE_URL}/voice-command/transit-read`);
+        return res.type("text/xml").send(r.toString());
+    }
+    if (key === "4") {
+        if (ts.index > 0) ts.index--;
+        r.redirect(`${CONFIG.BASE_URL}/voice-command/transit-read`);
+        return res.type("text/xml").send(r.toString());
+    }
+
+    r.redirect(`${CONFIG.BASE_URL}/voice-command/transit-read`);
     res.type("text/xml").send(r.toString());
 });
 

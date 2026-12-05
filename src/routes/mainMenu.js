@@ -1,7 +1,8 @@
 import express from "express";
 import twilio from "twilio";
 import { CONFIG } from "../config.js";
-import { gatherPlayOrSay, getUserTtsOptions } from "../services/tts.js";
+import { gatherSegmentsOrSay, getUserTtsOptions } from "../services/tts.js";
+import { getWhatsNewSegments } from "../services/whatsNew.js";
 import { getUser } from "../db.js";
 
 const router = express.Router();
@@ -23,20 +24,31 @@ router.all("/twiml", async (req, res) => {
 
     const user = await getUser(caller);
     const isEn = user.settings?.language !== "he"; // Default English
+    const ttsOpts = getUserTtsOptions(user);
 
     console.log(`[Menu] 📞 [Call: ${req.body.CallSid}] Main menu presented to ${caller} (Language: ${user.settings?.language || "en"})`);
 
-    const menuPrompt = isEn
-        ? "Welcome to Voice OS. Press 1 for AI Assistant, 2 for Music, 3 for Podcasts, 4 for News, 7 for Featured Albums, 0 for Settings, or Pound anytime for voice commands."
-        : "שלום. 1 לשיחה עם בינה מלאכותית, 2 למוזיקה, 3 לפודקאסטים, 4 לחדשות, 7 לאלבומים ולהיטים מובילים, 0 להגדרות, או סולמית בכל שלב לפקודה קולית.";
+    const whatsNew = await getWhatsNewSegments(req.body.CallSid, user, isEn);
+    const menuPrompt = whatsNew.length > 0
+        ? (isEn
+            ? "Press 1 for AI Assistant, 2 for Music, 3 for Podcasts, 4 for News, 7 for Featured Albums, 0 for Settings, or Pound anytime for voice commands."
+            : "לחץ 1 לבינה מלאכותית, 2 למוזיקה, 3 לפודקאסטים, 4 לחדשות, 7 לאלבומים מובילים, 0 להגדרות, או סולמית בכל שלב לפקודה קולית.")
+        : (isEn
+            ? "Welcome to Voice OS. Press 1 for AI Assistant, 2 for Music, 3 for Podcasts, 4 for News, 7 for Featured Albums, 0 for Settings, or Pound anytime for voice commands."
+            : "שלום. 1 לשיחה עם בינה מלאכותית, 2 למוזיקה, 3 לפודקאסטים, 4 לחדשות, 7 לאלבומים ולהיטים מובילים, 0 להגדרות, או סולמית בכל שלב לפקודה קולית.");
 
-    await gatherPlayOrSay(
+    const segments = [
+        ...whatsNew,
+        { text: menuPrompt, voice: isEn ? ttsOpts.english_voice : ttsOpts.hebrew_voice }
+    ];
+
+    await gatherSegmentsOrSay(
         r,
-        menuPrompt,
+        segments,
         `${CONFIG.BASE_URL}/main-menu-router`,
         1,
         8,
-        getUserTtsOptions(user)
+        ttsOpts
     );
 
     // If caller didn't press a button, prompt once more or loop

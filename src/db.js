@@ -19,9 +19,13 @@ export function getDefaultUserData(phone) {
         saved_chats: [],
         likes: [],
         playlists: {
-            "Favorites": []
+            "Favorites": [],
+            "Workout": [],
+            "Chill": [],
+            "Driving": []
         },
         custom_podcasts: [],
+        youtube_channels: [],
         podcast_progress: {},
         last_podcast: null,
         voice_notes: [],
@@ -32,6 +36,7 @@ export function getDefaultUserData(phone) {
             english_voice: "en-US-JennyNeural", // Jenny (female voice) default
             search_engine: "scsearch6:", // Default to SoundCloud search (reliable on cloud servers)
             tts_speed: "+0%",
+            podcast_speed: 1.0,
             system_prompt_preset: "default"
         },
         updated_at: new Date()
@@ -105,8 +110,14 @@ function ensureUserSettingsDefaults(doc) {
         doc.settings.search_engine = "scsearch6:";
     }
     if (!Array.isArray(doc.custom_podcasts)) doc.custom_podcasts = [];
+    if (!Array.isArray(doc.youtube_channels)) doc.youtube_channels = [];
     if (!doc.podcast_progress || typeof doc.podcast_progress !== "object") doc.podcast_progress = {};
     if (!Array.isArray(doc.voice_notes)) doc.voice_notes = [];
+    if (!doc.playlists || typeof doc.playlists !== "object") doc.playlists = {};
+    for (const defName of ["Favorites", "Workout", "Chill", "Driving"]) {
+        if (!Array.isArray(doc.playlists[defName])) doc.playlists[defName] = [];
+    }
+    if (!doc.settings.podcast_speed) doc.settings.podcast_speed = 1.0;
 }
 
 // Get user profile
@@ -217,6 +228,14 @@ export async function addToPlaylist(phone, playlistName, songQuery) {
 export async function getPlaylists(phone) {
     const user = await getUser(phone);
     return user.playlists || {};
+}
+
+export async function removeSongFromPlaylist(phone, playlistName, songQuery) {
+    return updateUser(phone, (u) => {
+        if (u.playlists && Array.isArray(u.playlists[playlistName])) {
+            u.playlists[playlistName] = u.playlists[playlistName].filter(s => s !== songQuery);
+        }
+    });
 }
 
 // Chat history
@@ -380,6 +399,43 @@ export async function deleteVoiceNote(phone, index) {
     return updateUser(phone, (u) => {
         if (Array.isArray(u.voice_notes) && index >= 0 && index < u.voice_notes.length) {
             u.voice_notes.splice(index, 1);
+        }
+    });
+}
+
+export async function savePodcastClip(phone, episodeTitle, offsetSeconds, transcriptSnippet = "") {
+    const mins = Math.floor(Math.max(0, offsetSeconds) / 60);
+    const secs = Math.floor(Math.max(0, offsetSeconds) % 60).toString().padStart(2, "0");
+    const stamp = `${mins}:${secs}`;
+    const snippetPart = transcriptSnippet ? `: "${transcriptSnippet.slice(0, 220)}"` : "";
+    return addVoiceNote(phone, `Podcast Clip (${episodeTitle || "Episode"} at ${stamp})${snippetPart}`);
+}
+
+// YouTube Audio Channels
+export async function getYouTubeChannels(phone) {
+    const user = await getUser(phone);
+    return user.youtube_channels || [];
+}
+
+export async function addYouTubeChannel(phone, { channelId, title }) {
+    if (!phone || !channelId) return null;
+    return updateUser(phone, (u) => {
+        if (!Array.isArray(u.youtube_channels)) u.youtube_channels = [];
+        if (!u.youtube_channels.some(c => c.channelId === channelId)) {
+            u.youtube_channels.unshift({
+                channelId: channelId.trim(),
+                title: (title || "YouTube Channel").trim(),
+                addedAt: Date.now()
+            });
+            if (u.youtube_channels.length > 25) u.youtube_channels.pop();
+        }
+    });
+}
+
+export async function removeYouTubeChannel(phone, index) {
+    return updateUser(phone, (u) => {
+        if (Array.isArray(u.youtube_channels) && index >= 0 && index < u.youtube_channels.length) {
+            u.youtube_channels.splice(index, 1);
         }
     });
 }

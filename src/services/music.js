@@ -10,7 +10,67 @@ export const musicQueue = new Map();
 
 // In-memory stream URL cache (avoids re-resolving popular songs)
 const streamUrlCache = new Map();
+const ytVideoStreamCache = new Map();
 const CACHE_TTL_MS = 60 * 60 * 1000; // 1 hour
+
+/**
+ * Extracts direct playable audio URL for a specific YouTube video URL (for Audio YouTube feeds)
+ */
+export async function resolveYouTubeAudioStream(videoUrl) {
+    if (!videoUrl) return videoUrl;
+    const cached = ytVideoStreamCache.get(videoUrl);
+    if (cached && (Date.now() - cached.timestamp < 30 * 60 * 1000)) {
+        return cached.streamUrl;
+    }
+
+    const clientsToTry = [
+        ["--extractor-args", "youtube:player_client=ios,android,tv"],
+        ["--extractor-args", "youtube:player_client=tv_embedded,web_embedded"]
+    ];
+
+    for (const clientArgs of clientsToTry) {
+        try {
+            const directUrl = await new Promise((resolve, reject) => {
+                const args = [
+                    "--no-playlist",
+                    "--no-check-certificates",
+                    "--force-ipv4",
+                    "--socket-timeout", "10",
+                    ...clientArgs,
+                    "-f", "bestaudio/ba/b/best",
+                    "-g",
+                    videoUrl
+                ];
+                const child = spawn(getYtDlpBinary(), args);
+                let out = "";
+                let err = "";
+                const timer = setTimeout(() => {
+                    try { child.kill("SIGKILL"); } catch (_) {}
+                    reject(new Error("yt-dlp timeout"));
+                }, 14000);
+                child.stdout.on("data", d => { out += d.toString(); });
+                child.stderr.on("data", d => { err += d.toString(); });
+                child.on("close", (code) => {
+                    clearTimeout(timer);
+                    const lines = out.trim().split(/\r?\n/).filter(Boolean);
+                    const url = lines.find(l => l.startsWith("http://") || l.startsWith("https://"));
+                    if (code === 0 && url) resolve(url);
+                    else reject(new Error((err || "").slice(-120) || `yt-dlp exit ${code}`));
+                });
+                child.on("error", (e) => { clearTimeout(timer); reject(e); });
+            });
+            if (directUrl) {
+                ytVideoStreamCache.set(videoUrl, { streamUrl: directUrl, timestamp: Date.now() });
+                return directUrl;
+            }
+        } catch (e) {
+            console.warn(`[Music/YouTube] ⚠️ yt-dlp client failed for ${videoUrl}:`, e.message);
+        }
+    }
+
+    recordFailure("YOUTUBE_YTDLP", `Failed resolving audio stream for YouTube video`, { detail: videoUrl });
+    return videoUrl;
+}
 
 let resolvedYtDlpPath = "yt-dlp";
 
@@ -254,7 +314,8 @@ export async function searchAndDownloadMusic(callSid, query, options = {}) {
     musicQueue.set(callSid, {
         status: "pending",
         startTime: Date.now(),
-        query: cleanQuery
+        query: cleanQuery,
+        keepPlaylist: Boolean(options.keepPlaylist)
     });
 
     console.log(`[Music] 🔍 [Call: ${callSid}] Resolving song: "${cleanQuery}"`);
@@ -266,7 +327,8 @@ export async function searchAndDownloadMusic(callSid, query, options = {}) {
         musicQueue.set(callSid, {
             status: "done",
             url: `${CONFIG.BASE_URL}/audio/track_${trackHash}.mp3`,
-            query: cleanQuery
+            query: cleanQuery,
+            keepPlaylist: Boolean(options.keepPlaylist)
         });
         return;
     }
@@ -286,7 +348,8 @@ export async function searchAndDownloadMusic(callSid, query, options = {}) {
                 musicQueue.set(callSid, {
                     status: "done",
                     url: `${CONFIG.BASE_URL}/tracks/${matchedFile}`,
-                    query: cleanQuery
+                    query: cleanQuery,
+                    keepPlaylist: Boolean(options.keepPlaylist)
                 });
                 return;
             }
@@ -299,7 +362,8 @@ export async function searchAndDownloadMusic(callSid, query, options = {}) {
         musicQueue.set(callSid, {
             status: "done",
             url: `${CONFIG.BASE_URL}/audio/${gridFsMatch}`,
-            query: cleanQuery
+            query: cleanQuery,
+            keepPlaylist: Boolean(options.keepPlaylist)
         });
         return;
     }
@@ -311,7 +375,8 @@ export async function searchAndDownloadMusic(callSid, query, options = {}) {
         musicQueue.set(callSid, {
             status: "done",
             url: cached.url,
-            query: cached.title
+            query: cached.title,
+            keepPlaylist: Boolean(options.keepPlaylist)
         });
         return;
     }
@@ -380,11 +445,12 @@ export async function searchAndDownloadMusic(callSid, query, options = {}) {
         musicQueue.set(callSid, {
             status: "done",
             url: resolved.url,
-            query: resolved.title
+            query: resolved.title,
+            keepPlaylist: Boolean(options.keepPlaylist)
         });
     } else {
         console.error(`[Music] ❌ [Call: ${callSid}] Could not resolve song: "${cleanQuery}"`);
         recordFailure("MUSIC_SEARCH", `All 4 tiers failed to resolve song`, { callSid, detail: cleanQuery });
-        musicQueue.set(callSid, { status: "error", query: cleanQuery });
+        musicQueue.set(callSid, { status: "error", query: cleanQuery, keepPlaylist: Boolean(options.keepPlaylist) });
     }
 }

@@ -103,12 +103,12 @@ router.all("/menu", async (req, res) => {
 
         let prompt;
         if (isEn) {
-            const base = "Podcasts. Press 1 for Osim Historia, 2 for Bizman Sheavadtem, 3 for Ehad Bayom, 4 for Osim Technologia, 5 for Hateshuva, 6 for Waveform MKBHD, 7 for your saved shows, 8 to add a show by voice";
+            const base = "Podcasts. Press 1 for Osim Historia, 2 for Bizman Sheavadtem, 3 for Ehad Bayom, 4 for Osim Technologia, 5 for Hateshuva, 6 for Waveform MKBHD, 7 for saved shows, 8 to add a podcast, 9 for YouTube channels";
             prompt = hasResume
                 ? `${base}, 0 to resume ${user.last_podcast.title || "your last episode"}, or Star for main menu.`
                 : `${base}, or Star for main menu.`;
         } else {
-            const base = "פודקאסטים: 1 לעושים היסטוריה, 2 לבזמן שעבדתם, 3 לאחד ביום, 4 לעושים טכנולוגיה, 5 לתשובה, 6 לפודקאסט מרקז בראונלי, 7 לתוכניות שמורות, 8 להוספת פודקאסט בקול";
+            const base = "פודקאסטים: 1 לעושים היסטוריה, 2 לבזמן שעבדתם, 3 לאחד ביום, 4 לעושים טכנולוגיה, 5 לתשובה, 6 לפודקאסט מרקז בראונלי, 7 לתוכניות שמורות, 8 להוספת פודקאסט, 9 לערוצי יוטיוב";
             prompt = hasResume
                 ? `${base}, 0 להמשך ההאזנה האחרונה, או כוכבית לתפריט הראשי.`
                 : `${base}, או כוכבית לתפריט הראשי.`;
@@ -226,6 +226,12 @@ router.all("/select", async (req, res) => {
                 timeout: 15,
                 finishOnKey: "#"
             });
+            return res.type("text/xml").send(r.toString());
+        }
+
+        // 9: Audio YouTube Channels
+        if (key === "9") {
+            r.redirect(`${CONFIG.BASE_URL}/youtube/menu`);
             return res.type("text/xml").send(r.toString());
         }
 

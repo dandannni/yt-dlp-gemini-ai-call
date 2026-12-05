@@ -2,6 +2,7 @@ import path from "path";
 import fs from "fs";
 import { CONFIG } from "../config.js";
 import { recordFailure } from "./logger.js";
+import { resolveYouTubeAudioStream } from "./music.js";
 
 let parser = null;
 try {
@@ -167,6 +168,9 @@ const RESOLVED_TTL_MS = 30 * 60 * 1000;
 
 export async function resolveDirectAudioUrl(url) {
     if (!url || (!url.startsWith("http://") && !url.startsWith("https://"))) return url;
+    if (/^https?:\/\/(www\.)?(youtube\.com\/watch|youtu\.be\/)/i.test(url)) {
+        return resolveYouTubeAudioStream(url);
+    }
 
     const cached = resolvedUrlCache.get(url);
     if (cached && (Date.now() - cached.timestamp < RESOLVED_TTL_MS)) {
@@ -350,6 +354,117 @@ export async function searchITunesPodcasts(query, limit = 5) {
         console.error(`[Podcast] ❌ iTunes search error for "${cleanQ}":`, err.message);
         recordFailure("ITUNES_SEARCH", err.message, { detail: cleanQ });
         return [];
+    }
+}
+
+/**
+ * Resolve a YouTube @handle, creator name, or channel URL to matching { channelId, title } via public YouTube pages (no API key)
+ */
+export async function searchYouTubeChannels(query, limit = 5) {
+    const cleanQ = (query || "").trim();
+    if (!cleanQ) return [];
+    const results = [];
+
+    try {
+        // Direct channel ID provided
+        const directIdMatch = cleanQ.match(/\b(UC[a-zA-Z0-9_-]{22})\b/);
+        if (directIdMatch) {
+            return [{ channelId: directIdMatch[1], title: cleanQ }];
+        }
+
+        // @handle shortcut if single word or starts with @
+        if (cleanQ.startsWith("@") || !cleanQ.includes(" ")) {
+            const handle = cleanQ.startsWith("@") ? cleanQ : `@${cleanQ}`;
+            const handleRes = await fetch(`https://www.youtube.com/${handle}`, {
+                headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/120.0.0.0 Safari/537.36" },
+                signal: AbortSignal.timeout(5000)
+            });
+            if (handleRes.ok) {
+                const html = await handleRes.text();
+                const idMatch = html.match(/"externalId":"(UC[a-zA-Z0-9_-]{22})"/) || html.match(/channel_id=(UC[a-zA-Z0-9_-]{22})/);
+                const titleMatch = html.match(/<meta property="og:title" content="([^"]+)"/i);
+                if (idMatch) {
+                    results.push({
+                        channelId: idMatch[1],
+                        title: decodeHtmlEntities(titleMatch?.[1] || cleanQ)
+                    });
+                }
+            }
+        }
+
+        // General YouTube channel search page (sp=EgIQAg%3D%3D filters strictly to Channels)
+        if (results.length === 0) {
+            const url = `https://www.youtube.com/results?search_query=${encodeURIComponent(cleanQ)}&sp=EgIQAg%253D%253D`;
+            const res = await fetch(url, {
+                headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/120.0.0.0 Safari/537.36" },
+                signal: AbortSignal.timeout(6000)
+            });
+            if (res.ok) {
+                const html = await res.text();
+                for (const m of html.matchAll(/"channelRenderer":\{"channelId":"(UC[a-zA-Z0-9_-]{22})","title":\{"simpleText":"([^"]+)"/g)) {
+                    if (!results.some(x => x.channelId === m[1])) {
+                        results.push({ channelId: m[1], title: decodeHtmlEntities(m[2]) });
+                        if (results.length >= limit) break;
+                    }
+                }
+            }
+        }
+    } catch (err) {
+        console.warn(`[YouTube] ⚠️ Channel lookup error for "${cleanQ}":`, err.message);
+        recordFailure("YOUTUBE_SEARCH", err.message, { detail: cleanQ });
+    }
+    return results;
+}
+
+/**
+ * Fetch newest uploads from YouTube's free public Atom RSS feed (youtube.com/feeds/videos.xml)
+ */
+export async function getYouTubeChannelVideos(channelId, label = "YouTube Channel") {
+    if (!channelId) return [];
+    const feedUrl = `https://www.youtube.com/feeds/videos.xml?channel_id=${encodeURIComponent(channelId)}`;
+    const cached = feedCache.get(feedUrl);
+    if (cached && (Date.now() - cached.timestamp < CACHE_TTL_MS)) {
+        return cached.episodes;
+    }
+
+    try {
+        const res = await fetch(feedUrl, {
+            headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/120.0.0.0 Safari/537.36" },
+            signal: AbortSignal.timeout(6000)
+        });
+        if (!res.ok) throw new Error(`YouTube RSS HTTP ${res.status}`);
+        const xmlText = await res.text();
+        const videos = [];
+        const entryRx = /<entry>[\s\S]*?<\/entry>/gi;
+        let m;
+        while ((m = entryRx.exec(xmlText)) !== null && videos.length < 10) {
+            const block = m[0];
+            const vidMatch = block.match(/<yt:videoId>([^<]+)<\/yt:videoId>/i);
+            const titleMatch = block.match(/<title>([\s\S]*?)<\/title>/i);
+            const pubMatch = block.match(/<published>([^<]+)<\/published>/i);
+            const descMatch = block.match(/<media:description>([\s\S]*?)<\/media:description>/i);
+            const videoId = vidMatch?.[1]?.trim();
+            if (videoId) {
+                const title = cleanPodcastTitle(titleMatch?.[1] || "Video");
+                videos.push({
+                    index: videos.length,
+                    guid: `yt_${videoId}`,
+                    title,
+                    description: cleanPodcastDescription(descMatch?.[1] || ""),
+                    pubDate: pubMatch?.[1] || "",
+                    audioUrl: `https://www.youtube.com/watch?v=${videoId}`,
+                    isYouTube: true
+                });
+            }
+        }
+        if (videos.length > 0) {
+            feedCache.set(feedUrl, { timestamp: Date.now(), episodes: videos });
+        }
+        return videos;
+    } catch (err) {
+        console.error(`[YouTube] ❌ RSS error for ${label} (${channelId}):`, err.message);
+        recordFailure("YOUTUBE_RSS", err.message, { detail: channelId });
+        return cached?.episodes || [];
     }
 }
 

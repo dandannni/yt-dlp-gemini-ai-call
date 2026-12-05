@@ -21,13 +21,15 @@ const ROUTER_PROMPT = `You are a smart voice routing engine for a phone assistan
 1. 'music': Asking to play a specific song or track (extract actual song name/artist, correcting mispronunciations).
 2. 'music_long': Asking for a full DJ set, live concert, or long music mix.
 3. 'podcast': Asking for a podcast episode or show (e.g. "Play the latest Ehad Bayom", "Waveform MKBHD", "Osim Historia", "Resume my podcast", "Add Lex Fridman podcast"). Extract show name, or "resume" if resuming.
-4. 'album': Asking for a featured artist album/playlist (Dua Lipa, Taylor Swift, Valhalla Calling, Alan Walker, Spotify Top Hits, Imagine Dragons, Ariana Grande, EDM Anthems). Extract artist/album name.
-5. 'news': Asking to hear the news (breaking news, Ynet, tech/Geektime, sports, world news/BBC, or 60-second news summary). Set query to what they want ("tech", "sports", "world", "summary", or "breaking").
-6. 'briefing': Asking for a morning/daily briefing combining news, updates, and notes.
-7. 'notes': Asking to save, add, read, or check a voice note / reminder (set query to the note text to save, or "read" if listing notes).
-8. 'settings': Asking to open settings or change language/voice/speed/model (e.g. "switch to Hebrew", "open settings", "use Jenny", "faster").
-9. 'chat': Any general question, conversation, or info request.
-CRITICAL: Extract query in the EXACT language spoken for music/chat/notes (do not translate songs/questions).`;
+4. 'youtube': Asking for a YouTube creator or channel feed (e.g. "Open YouTube Veritasium", "Play MKBHD YouTube videos").
+5. 'album': Asking for a featured artist album/playlist (Dua Lipa, Taylor Swift, Valhalla Calling, Alan Walker, Spotify Top Hits, Imagine Dragons, Ariana Grande, EDM Anthems). Extract artist/album name.
+6. 'news': Asking to hear the news (breaking news, Ynet, tech/Geektime, sports, world news/BBC, or 60-second news summary). Set query to what they want ("tech", "sports", "world", "summary", or "breaking").
+7. 'briefing': Asking for a morning/daily briefing combining news, updates, and notes.
+8. 'transit': Asking for public transit schedules, trains, buses, or step-by-step directions (e.g. "Next train from Tel Aviv HaShalom to Haifa", "How do I get to Ben Gurion Airport").
+9. 'notes': Asking to save, add, read, or check a voice note / reminder (set query to the note text to save, or "read" if listing notes).
+10. 'settings': Asking to open settings or change language/voice/speed/model (e.g. "switch to Hebrew", "open settings", "use Jenny", "faster").
+11. 'chat': Any general question, conversation, or info request.
+CRITICAL: Extract query in the EXACT language spoken for music/chat/notes/transit (do not translate).`;
 
 const ROUTER_TOOL = {
     functionDeclarations: [{
@@ -38,9 +40,9 @@ const ROUTER_TOOL = {
             properties: {
                 intent: {
                     type: "STRING",
-                    description: "One of: 'music', 'music_long', 'podcast', 'album', 'news', 'briefing', 'notes', 'settings', or 'chat'"
+                    description: "One of: 'music', 'music_long', 'podcast', 'youtube', 'album', 'news', 'briefing', 'transit', 'notes', 'settings', or 'chat'"
                 },
-                query: { type: "STRING", description: "Extracted song, podcast name, news topic, album, note text/action, setting request, or chat question." },
+                query: { type: "STRING", description: "Extracted song, podcast/YouTube show, news topic, album, transit route, note text/action, setting request, or chat question." },
                 action: { type: "STRING", description: "Optional sub-action e.g. 'read', 'add', 'resume', 'breaking', 'tech', 'sports', 'world', 'summary', 'he', 'en'." }
             },
             required: ["intent", "query"]
@@ -338,4 +340,90 @@ export async function summarizeNewsBriefing(headlinesText, lang = "en", preferre
         }
     }
     return isEn ? "Could not generate the news summary right now." : "לא הצלחתי להכין סיכום חדשות כרגע.";
+}
+
+async function runGeminiSingleTurn(prompt, preferredModel = "gemini-2.5-flash", useSearch = false) {
+    if (CONFIG.GEMINI_KEYS.length === 0) return null;
+    const cleanPreferred = (preferredModel && !preferredModel.includes("1.5")) ? preferredModel : "gemini-2.5-flash";
+    const modelsToTry = [cleanPreferred, "gemini-2.5-flash", "gemini-2.0-flash"].filter((m, idx, arr) => !m.includes("1.5") && arr.indexOf(m) === idx);
+
+    for (const modelName of modelsToTry) {
+        for (const key of CONFIG.GEMINI_KEYS) {
+            const genAI = new GoogleGenerativeAI(key);
+            try {
+                const cfg = { model: modelName };
+                if (useSearch) cfg.tools = [{ googleSearch: {} }];
+                const model = genAI.getGenerativeModel(cfg, { apiVersion: "v1beta" });
+                const result = await model.generateContent(prompt);
+                const text = result.response.text()?.trim();
+                if (text) return text;
+            } catch (e) {
+                continue;
+            }
+        }
+    }
+    return null;
+}
+
+/**
+ * AI DJ: Returns an array of 5 similar playable tracks ("Artist - Title") for a given song
+ */
+export async function getSimilarSongs(currentSong, count = 5, preferredModel = "gemini-2.5-flash") {
+    if (!currentSong) return [];
+    const prompt = `Give me ${count} real, popular songs with a very similar genre, mood, and tempo to "${currentSong}".
+Output strictly a JSON array of strings in "Artist - Song Title" format (example: ["Artist - Song 1", "Artist - Song 2"]). No markdown, no explanations.`;
+
+    const raw = await runGeminiSingleTurn(prompt, preferredModel, false);
+    if (!raw) return [];
+    try {
+        const jsonMatch = raw.match(/\[[\s\S]*\]/);
+        if (jsonMatch) {
+            const arr = JSON.parse(jsonMatch[0]);
+            if (Array.isArray(arr)) {
+                return arr
+                    .map(s => String(s || "").replace(/[*_`#"]/g, "").trim())
+                    .filter(s => s.length > 2)
+                    .slice(0, count);
+            }
+        }
+    } catch (_) {}
+
+    return raw
+        .split(/\r?\n/)
+        .map(l => l.replace(/^\s*\d+[\.\)]\s*/, "").replace(/[*_`#"-]+\s*/, "").trim())
+        .filter(l => l.length > 2)
+        .slice(0, count);
+}
+
+/**
+ * Transit & Directions Guide: Returns step-by-step spoken directions using Gemini Search Grounding
+ */
+export async function getTransitDirectionsSteps(query, lang = "en", preferredModel = "gemini-2.5-flash") {
+    const isEn = lang !== "he";
+    const prompt = isEn
+        ? `Answer this transit or directions request using live search: "${query}".
+Return strictly a JSON array of 3 to 6 short, clear spoken steps (1-2 sentences each, plain text with times/lines/platforms if transit, zero markdown, zero URLs).`
+        : `ענה בעברית על בקשת התחבורה או הניווט הזו באמצעות חיפוש עדכני: "${query}".
+החזר אך ורק מערך JSON של 3 עד 6 צעדים קצרים וברורים לדיבור טלפוני (משפט אחד או שניים לצעד, כולל זמנים/קווים/רציפים אם רלוונטי, ללא כוכביות או קישורים).`;
+
+    const raw = await runGeminiSingleTurn(prompt, preferredModel, true);
+    if (!raw) {
+        return [isEn ? "Could not find transit directions right now." : "לא הצלחתי למצוא מסלול כרגע."];
+    }
+    try {
+        const m = raw.match(/\[[\s\S]*\]/);
+        if (m) {
+            const parsed = JSON.parse(m[0]);
+            if (Array.isArray(parsed) && parsed.length > 0) {
+                return parsed.map(s => String(s || "").replace(/[*_`#]/g, "").trim()).filter(Boolean);
+            }
+        }
+    } catch (_) {}
+
+    const splitSteps = raw.replace(/[*_`#]/g, "").split(/(?<=[.!?])\s+/).filter(Boolean);
+    const grouped = [];
+    for (let i = 0; i < splitSteps.length; i += 2) {
+        grouped.push(splitSteps.slice(i, i + 2).join(" "));
+    }
+    return grouped.length > 0 ? grouped : [raw.replace(/[*_`#]/g, "").trim()];
 }

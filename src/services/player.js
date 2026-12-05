@@ -7,7 +7,16 @@ import twilio from "twilio";
 import { CONFIG } from "../config.js";
 import { gatherPlayOrSay, playMessage, getUserTtsOptions } from "./tts.js";
 import { resolveDirectAudioUrl } from "./podcasts.js";
-import { saveLikedSong, addToPlaylist, getUser, savePodcastProgress, clearPodcastProgress } from "../db.js";
+import { getSimilarSongs, transcribeAudio } from "./gemini.js";
+import {
+    saveLikedSong,
+    addToPlaylist,
+    getUser,
+    savePodcastProgress,
+    clearPodcastProgress,
+    savePodcastClip,
+    updateUserSettings
+} from "../db.js";
 import { recordFailure, trackOutboundBytes } from "./logger.js";
 
 const VoiceResponse = twilio.twiml.VoiceResponse;
@@ -24,10 +33,25 @@ const renderedChunkCache = new Map();     // key -> { buffer, capped, timestamp 
 const inFlightChunkRenders = new Map();   // key -> Promise<{ buffer, capped }>
 let silentMp3BufferPromise = null;
 
-function getChunkCacheKey(url, offset, volume, dur) {
+const PODCAST_SPEEDS = [1.0, 1.25, 1.5, 2.0];
+
+function normalizePodcastSpeed(val) {
+    const num = Math.round((parseFloat(val) || 1.0) * 100) / 100;
+    return PODCAST_SPEEDS.includes(num) ? num : 1.0;
+}
+
+function buildAudioFilter(volume, speed) {
+    const filters = [];
+    if (Math.abs(volume - 1.0) >= 0.05) filters.push(`volume=${volume}`);
+    if (Math.abs(speed - 1.0) >= 0.05) filters.push(`atempo=${speed}`);
+    return filters.length > 0 ? filters.join(",") : null;
+}
+
+function getChunkCacheKey(url, offset, volume, dur, speed = 1.0) {
     const cleanVol = (Math.round((parseFloat(volume) || 1.0) * 100) / 100).toFixed(2);
+    const cleanSpd = normalizePodcastSpeed(speed).toFixed(2);
     const cleanOff = Math.round(Math.max(0, parseFloat(offset) || 0));
-    return `${url}|${cleanOff}|${cleanVol}|${dur}`;
+    return `${url}|${cleanOff}|${cleanVol}|${cleanSpd}|${dur}`;
 }
 
 function getSilentMp3Buffer() {
@@ -57,8 +81,8 @@ function setCachedChunk(key, value) {
     }
 }
 
-export function hasReadyPodcastChunk(url, offset = 0, volume = 1.0, dur = PODCAST_WARM_CHUNK_SECONDS) {
-    const key = getChunkCacheKey(url, offset, volume, dur);
+export function hasReadyPodcastChunk(url, offset = 0, volume = 1.0, dur = PODCAST_WARM_CHUNK_SECONDS, speed = 1.0) {
+    const key = getChunkCacheKey(url, offset, volume, dur, speed);
     const cached = renderedChunkCache.get(key);
     if (!cached) return false;
     if (Date.now() - cached.timestamp >= CHUNK_CACHE_TTL_MS) {
@@ -72,9 +96,11 @@ export function hasReadyPodcastChunk(url, offset = 0, volume = 1.0, dur = PODCAS
  * Renders a fixed-duration podcast MP3 chunk cleanly into a Buffer so /stream-audio
  * serves exact Content-Length & Range 206 instead of timing out Twilio's proxy after 30s.
  */
-async function renderAudioChunkToBuffer(streamSource, offset, volume, dur, callSid = "prewarm") {
+async function renderAudioChunkToBuffer(streamSource, offset, volume, dur, callSid = "prewarm", speed = 1.0) {
     const t0 = Date.now();
     const audioBitrate = "20k";
+    const cleanSpeed = normalizePodcastSpeed(speed);
+    const audioFilter = buildAudioFilter(volume, cleanSpeed);
     const capMinBytes = dur * 1600; // below this means source reached true episode EOF
 
     const runFfmpegOnStream = (useNodePipe) => new Promise(async (resolve, reject) => {
@@ -112,7 +138,7 @@ async function renderAudioChunkToBuffer(streamSource, offset, volume, dur, callS
                     return finishErr(`Upstream HTTP ${remoteRes.status}`);
                 }
                 ffArgs.push("-probesize", "524288", "-analyzeduration", "2000000", "-i", "pipe:0");
-                if (volume !== 1.0) ffArgs.push("-filter:a", `volume=${volume}`);
+                if (audioFilter) ffArgs.push("-filter:a", audioFilter);
                 ffArgs.push("-t", String(dur), "-vn", "-map", "0:a:0", "-c:a", "libmp3lame", "-compression_level", "9", "-b:a", audioBitrate, "-ac", "1", "-ar", "16000", "-f", "mp3", "pipe:1");
 
                 child = spawn("ffmpeg", ffArgs);
@@ -132,7 +158,7 @@ async function renderAudioChunkToBuffer(streamSource, offset, volume, dur, callS
             );
             if (offset > 0) ffArgs.push("-ss", String(offset));
             ffArgs.push("-i", streamSource);
-            if (volume !== 1.0) ffArgs.push("-filter:a", `volume=${volume}`);
+            if (audioFilter) ffArgs.push("-filter:a", audioFilter);
             ffArgs.push("-t", String(dur), "-vn", "-map", "0:a:0", "-c:a", "libmp3lame", "-compression_level", "9", "-b:a", audioBitrate, "-ac", "1", "-ar", "16000", "-f", "mp3", "pipe:1");
             child = spawn("ffmpeg", ffArgs);
         }
@@ -153,7 +179,7 @@ async function renderAudioChunkToBuffer(streamSource, offset, volume, dur, callS
                 return reject(new Error(`FFmpeg exited ${code}: ${stderrBuf.slice(-180)}`));
             }
             const capped = buffer.length >= capMinBytes;
-            console.log(`[Stream] ✅ Rendered chunk off=${offset}s dur=${dur}s -> ${buffer.length} bytes in ${Date.now() - t0}ms (capped=${capped}, pipe=${useNodePipe}, call=${callSid})`);
+            console.log(`[Stream] ✅ Rendered chunk off=${offset}s dur=${dur}s spd=${cleanSpeed}x -> ${buffer.length}B in ${Date.now() - t0}ms (capped=${capped}, pipe=${useNodePipe}, call=${callSid})`);
             resolve({ buffer, capped });
         });
     });
@@ -169,9 +195,10 @@ async function renderAudioChunkToBuffer(streamSource, offset, volume, dur, callS
     }
 }
 
-export async function getOrRenderPodcastChunk(rawUrl, offset = 0, volume = 1.0, dur = PODCAST_COLD_CHUNK_SECONDS, callSid = "unknown") {
+export async function getOrRenderPodcastChunk(rawUrl, offset = 0, volume = 1.0, dur = PODCAST_COLD_CHUNK_SECONDS, callSid = "unknown", speed = 1.0) {
     const streamSource = await resolveDirectAudioUrl(rawUrl);
-    const key = getChunkCacheKey(streamSource, offset, volume, dur);
+    const cleanSpeed = normalizePodcastSpeed(speed);
+    const key = getChunkCacheKey(streamSource, offset, volume, dur, cleanSpeed);
 
     const cached = renderedChunkCache.get(key);
     if (cached && (Date.now() - cached.timestamp < CHUNK_CACHE_TTL_MS)) {
@@ -183,8 +210,8 @@ export async function getOrRenderPodcastChunk(rawUrl, offset = 0, volume = 1.0, 
         return { ...joined, cacheStatus: "JOINED", streamSource };
     }
 
-    console.log(`[Stream] ⚙️ Rendering podcast chunk (cache=MISS) off=${offset}s dur=${dur}s vol=${volume} call=${callSid}`);
-    const renderPromise = renderAudioChunkToBuffer(streamSource, offset, volume, dur, callSid)
+    console.log(`[Stream] ⚙️ Rendering podcast chunk (cache=MISS) off=${offset}s dur=${dur}s vol=${volume} spd=${cleanSpeed}x call=${callSid}`);
+    const renderPromise = renderAudioChunkToBuffer(streamSource, offset, volume, dur, callSid, cleanSpeed)
         .then(async (res) => {
             if (res.buffer.length < 400) {
                 const silentBuf = await getSilentMp3Buffer();
@@ -202,17 +229,16 @@ export async function getOrRenderPodcastChunk(rawUrl, offset = 0, volume = 1.0, 
     return { ...rendered, cacheStatus: "MISS", streamSource };
 }
 
-export function prewarmPodcastChunk(rawUrl, offset = 0, volume = 1.0, dur = PODCAST_COLD_CHUNK_SECONDS) {
+export function prewarmPodcastChunk(rawUrl, offset = 0, volume = 1.0, dur = PODCAST_COLD_CHUNK_SECONDS, speed = 1.0) {
     if (!rawUrl || (!rawUrl.startsWith("http://") && !rawUrl.startsWith("https://"))) return;
-    // Keep background prewarms queued politely (max 1 extra in-flight) so we never thrash 0.1 vCPU
     if (inFlightChunkRenders.size >= 2) return;
     resolveDirectAudioUrl(rawUrl)
         .then((resolved) => {
-            if (hasReadyPodcastChunk(resolved, offset, volume, dur)) return;
-            const key = getChunkCacheKey(resolved, offset, volume, dur);
+            if (hasReadyPodcastChunk(resolved, offset, volume, dur, speed)) return;
+            const key = getChunkCacheKey(resolved, offset, volume, dur, speed);
             if (inFlightChunkRenders.has(key)) return;
-            console.log(`[Stream] 🔥 Prewarm START off=${offset}s dur=${dur}s -> ${resolved.slice(0, 70)}`);
-            return getOrRenderPodcastChunk(resolved, offset, volume, dur, "prewarm");
+            console.log(`[Stream] 🔥 Prewarm START off=${offset}s dur=${dur}s spd=${speed}x -> ${resolved.slice(0, 70)}`);
+            return getOrRenderPodcastChunk(resolved, offset, volume, dur, "prewarm", speed);
         })
         .catch((err) => {
             console.warn(`[Stream] ⚠️ Prewarm failed (non-fatal) off=${offset}s:`, err.message);
@@ -288,6 +314,7 @@ export function getPlayerSession(callSid) {
             volume: 1.0,
             returnUrl: `${CONFIG.BASE_URL}/twiml`,
             playlist: null,
+            speed: null,
             lastChunkCapped: false,
             lastChunkStartOffset: 0,
             lastChunkDuration: PODCAST_COLD_CHUNK_SECONDS,
@@ -305,7 +332,8 @@ export async function saveActivePodcastProgress(callSid, phone, explicitOffset =
     if (!session || session.type !== "podcast" || !session.episodeKey || !phone) return;
     let offsetSec = explicitOffset;
     if (offsetSec === null || offsetSec === undefined) {
-        const elapsed = !session.isPaused && session.startTime ? (Date.now() - session.startTime) / 1000 : 0;
+        const mult = session.speed || 1.0;
+        const elapsed = !session.isPaused && session.startTime ? ((Date.now() - session.startTime) / 1000) * mult : 0;
         offsetSec = Math.max(0, (session.offset || 0) + elapsed);
     }
     if (offsetSec >= 10) {
@@ -329,6 +357,7 @@ export async function handleStreamAudio(req, res) {
     const token = req.query.token;
     const offset = Math.max(0, parseFloat(req.query.offset) || 0);
     const volume = Math.max(0.1, parseFloat(req.query.volume) || 1.0);
+    const speed = normalizePodcastSpeed(req.query.speed || 1.0);
     const reqDur = Math.min(300, Math.max(15, parseInt(req.query.dur, 10) || PODCAST_COLD_CHUNK_SECONDS));
 
     if (!fileUrl) {
@@ -374,10 +403,10 @@ export async function handleStreamAudio(req, res) {
     // Fast, buffered chunk engine for ALL remote podcast streams (guarantees Content-Length + Range + zero 30s timeout!)
     if (!localFilePath && session.type === "podcast") {
         try {
-            const { buffer, capped, cacheStatus } = await getOrRenderPodcastChunk(fileUrl, offset, volume, reqDur, callSid);
+            const { buffer, capped, cacheStatus } = await getOrRenderPodcastChunk(fileUrl, offset, volume, reqDur, callSid, speed);
             session.lastChunkCapped = capped;
             if (!res.writableEnded && !req.destroyed) {
-                console.log(`[Stream] 🎧 Serving podcast chunk off=${offset}s dur=${reqDur}s size=${buffer.length}B cache=${cacheStatus} in ${Date.now() - reqStart}ms (call=${callSid})`);
+                console.log(`[Stream] 🎧 Serving podcast chunk off=${offset}s dur=${reqDur}s spd=${speed}x size=${buffer.length}B cache=${cacheStatus} in ${Date.now() - reqStart}ms (call=${callSid})`);
                 return sendBufferWithRange(req, res, buffer);
             }
             console.warn(`[Stream] ⚠️ Client disconnected before buffered chunk could be sent (${Date.now() - reqStart}ms)`);
@@ -429,8 +458,9 @@ export async function handleStreamAudio(req, res) {
         ffmpegArgs.push("-i", streamSource);
     }
 
-    if (volume !== 1.0) {
-        ffmpegArgs.push("-filter:a", `volume=${volume}`);
+    const streamFilter = buildAudioFilter(volume, session.type === "podcast" ? speed : 1.0);
+    if (streamFilter) {
+        ffmpegArgs.push("-filter:a", streamFilter);
     }
     if (session.type === "podcast") {
         ffmpegArgs.push("-t", String(reqDur));
@@ -527,19 +557,24 @@ export async function handlePlayerPlay(req, res) {
     const token = generateStreamToken(req.body.CallSid);
     const offset = Math.max(0, parseFloat(session.offset) || 0);
     const vol = parseFloat(session.volume) || 1.0;
+    const speed = session.type === "podcast"
+        ? normalizePodcastSpeed(session.speed || user.settings?.podcast_speed || 1.0)
+        : 1.0;
+    if (session.type === "podcast") session.speed = speed;
 
     // Fast Zero-FFmpeg Direct Path for pre-compressed local/GridFS tracks at offset=0 & volume=1.0
-    let playUrl = `${CONFIG.BASE_URL}/stream-audio?url=${encodeURIComponent(session.fileUrl)}&callSid=${encodeURIComponent(req.body.CallSid)}&token=${token}&offset=${offset}&volume=${vol}&_cb=${cb}`;
+    let playUrl = `${CONFIG.BASE_URL}/stream-audio?url=${encodeURIComponent(session.fileUrl)}&callSid=${encodeURIComponent(req.body.CallSid)}&token=${token}&offset=${offset}&volume=${vol}&speed=${speed}&_cb=${cb}`;
     if (session.type === "podcast" && !session.fileUrl.includes("/audio/") && !session.fileUrl.includes("/tracks/")) {
         const resolvedSource = await resolveDirectAudioUrl(session.fileUrl);
-        const dur = hasReadyPodcastChunk(resolvedSource, offset, vol, PODCAST_WARM_CHUNK_SECONDS)
+        const dur = hasReadyPodcastChunk(resolvedSource, offset, vol, PODCAST_WARM_CHUNK_SECONDS, speed)
             ? PODCAST_WARM_CHUNK_SECONDS
             : PODCAST_COLD_CHUNK_SECONDS;
         session.lastChunkDuration = dur;
-        playUrl = `${CONFIG.BASE_URL}/stream-audio?url=${encodeURIComponent(session.fileUrl)}&callSid=${encodeURIComponent(req.body.CallSid)}&token=${token}&offset=${offset}&volume=${vol}&dur=${dur}&_cb=${cb}`;
-        // Pre-warm NEXT 3-minute chunk while the caller listens to current chunk
-        prewarmPodcastChunk(resolvedSource, offset + dur, vol, PODCAST_WARM_CHUNK_SECONDS);
-    } else if (offset === 0 && Math.abs(vol - 1.0) < 0.05 && (session.fileUrl.includes("/audio/") || session.fileUrl.includes("/tracks/"))) {
+        playUrl = `${CONFIG.BASE_URL}/stream-audio?url=${encodeURIComponent(session.fileUrl)}&callSid=${encodeURIComponent(req.body.CallSid)}&token=${token}&offset=${offset}&volume=${vol}&speed=${speed}&dur=${dur}&_cb=${cb}`;
+        // Pre-warm NEXT chunk (advancing by source duration = dur * speed)
+        const nextSourceOffset = Math.round(offset + dur * speed);
+        prewarmPodcastChunk(resolvedSource, nextSourceOffset, vol, PODCAST_WARM_CHUNK_SECONDS, speed);
+    } else if (offset === 0 && Math.abs(vol - 1.0) < 0.05 && Math.abs(speed - 1.0) < 0.05 && (session.fileUrl.includes("/audio/") || session.fileUrl.includes("/tracks/"))) {
         const part = session.fileUrl.split("/audio/")[1] || session.fileUrl.split("/tracks/")[1];
         const cleanPart = part ? part.split("?")[0] : "";
         if (cleanPart && !cleanPart.startsWith("track_")) {
@@ -547,7 +582,7 @@ export async function handlePlayerPlay(req, res) {
         }
     }
 
-    console.log(`[Player] ▶️ [Call: ${req.body.CallSid}] Playing: "${session.title || session.query}" from ${session.offset.toFixed(1)}s${session.type === "podcast" ? ` (dur=${session.lastChunkDuration}s)` : ""}`);
+    console.log(`[Player] ▶️ [Call: ${req.body.CallSid}] Playing: "${session.title || session.query}" from ${session.offset.toFixed(1)}s${session.type === "podcast" ? ` (dur=${session.lastChunkDuration}s spd=${speed}x)` : ""}`);
 
     // Periodically persist podcast progress on chunks / seeks so even sudden hangups retain resume bookmark
     if (session.type === "podcast" && session.episodeKey && req.body.From && offset >= 10) {
@@ -563,6 +598,7 @@ export async function handlePlayerPlay(req, res) {
     const g = r.gather({
         input: "dtmf",
         numDigits: 1,
+        finishOnKey: "",
         action: `${CONFIG.BASE_URL}/player-action`,
         method: "POST",
         timeout: 0
@@ -600,11 +636,12 @@ export async function handlePlayerAction(req, res) {
     const key = req.body.Digits;
 
     if (!session.isPaused && session.startTime) {
-        const elapsed = (Date.now() - session.startTime) / 1000;
+        const mult = session.type === "podcast" ? (session.speed || 1.0) : 1.0;
+        const elapsed = ((Date.now() - session.startTime) / 1000) * mult;
         session.offset = Math.max(0, session.offset + elapsed);
     }
 
-    if (session.type === "podcast" && session.episodeKey && req.body.From && ["*", "#", "5", "1", "3", "4", "6"].includes(key)) {
+    if (session.type === "podcast" && session.episodeKey && req.body.From && ["*", "#", "5", "1", "3", "4", "6", "0", "9"].includes(key)) {
         await savePodcastProgress(req.body.From, session.episodeKey, session.offset, {
             title: session.title,
             podcastTitle: session.podcastTitle,
@@ -612,6 +649,95 @@ export async function handlePlayerAction(req, res) {
             podcastId: session.podcastId,
             feedUrl: session.feedUrl
         });
+    }
+
+    if (key === "0" && session.type === "podcast") {
+        const curSpd = normalizePodcastSpeed(session.speed || user.settings?.podcast_speed || 1.0);
+        const nextIdx = (PODCAST_SPEEDS.indexOf(curSpd) + 1) % PODCAST_SPEEDS.length;
+        const nextSpd = PODCAST_SPEEDS[nextIdx];
+        session.speed = nextSpd;
+        await updateUserSettings(req.body.From, { podcast_speed: nextSpd });
+        const spdMsg = isEn ? `Speed ${nextSpd}x.` : `מהירות ${nextSpd}.`;
+        await playMessage(r, spdMsg, ttsOpts);
+        r.redirect(`${CONFIG.BASE_URL}/player-play`);
+        return res.type("text/xml").send(r.toString());
+    }
+
+    if (key === "9" && session.type === "podcast") {
+        const caller = req.body.From;
+        const clipOffset = Math.round(session.offset);
+        const epTitle = session.title || session.podcastTitle || "Podcast";
+        const rawUrl = session.fileUrl;
+        const model = user.settings?.model;
+        // Save immediate timestamp note, then enrich non-blocking in background with last 25s transcription
+        await savePodcastClip(caller, epTitle, clipOffset, "");
+        if (caller && rawUrl && !rawUrl.includes("/audio/") && !rawUrl.includes("/tracks/")) {
+            (async () => {
+                try {
+                    const clipStart = Math.max(0, clipOffset - 25);
+                    const clipDur = Math.max(5, Math.min(25, clipOffset - clipStart || 25));
+                    const src = await resolveDirectAudioUrl(rawUrl);
+                    const { buffer } = await renderAudioChunkToBuffer(src, clipStart, 1.0, clipDur, "clip", 1.0);
+                    if (buffer && buffer.length > 1000) {
+                        const snippet = await transcribeAudio(buffer.toString("base64"), "audio/mp3", model);
+                        if (snippet) await savePodcastClip(caller, epTitle, clipOffset, snippet);
+                    }
+                } catch (_) {}
+            })();
+        }
+        const clipMsg = isEn ? "Highlight clipped to your voice notes." : "הקטע נשמר בפתקים הקוליים שלך.";
+        await playMessage(r, clipMsg, ttsOpts);
+        r.redirect(`${CONFIG.BASE_URL}/player-play`);
+        return res.type("text/xml").send(r.toString());
+    }
+
+    if (key === "7" && session.type === "music") {
+        // AI DJ: Queue 5 similar tracks cleanly into session.playlist
+        const currentTitle = session.title || session.query || "Music";
+        const similar = await getSimilarSongs(currentTitle, 5, user.settings?.model);
+        if (similar && similar.length > 0) {
+            const currentItem = {
+                title: currentTitle,
+                file: session.fileUrl?.includes("/audio/") ? session.fileUrl.split("/audio/")[1]?.split("?")[0] : null
+            };
+            session.playlist = {
+                name: "AI DJ Radio",
+                tracks: [currentItem, ...similar.map(s => ({ title: s, file: null }))],
+                currentIndex: 0
+            };
+            const djMsg = isEn
+                ? `AI DJ added ${similar.length} similar songs. Up next: ${similar[0]}.`
+                : `די ג'יי חכם הוסיף ${similar.length} שירים דומים. השיר הבא הוא ${similar[0]}.`;
+            await playMessage(r, djMsg, ttsOpts);
+        } else {
+            const errMsg = isEn ? "Could not generate similar songs right now." : "לא הצלחתי למצוא שירים דומים כרגע.";
+            await playMessage(r, errMsg, ttsOpts);
+        }
+        r.redirect(`${CONFIG.BASE_URL}/player-play`);
+        return res.type("text/xml").send(r.toString());
+    }
+
+    if (key === "9" && session.type === "music" && session.playlist?.tracks?.length > 0) {
+        session.playlist.currentIndex = (session.playlist.currentIndex || 0) + 1;
+        if (session.playlist.currentIndex < session.playlist.tracks.length) {
+            const nextTrack = session.playlist.tracks[session.playlist.currentIndex];
+            const nextTitle = typeof nextTrack === "string" ? nextTrack : nextTrack.title;
+            const nextFile = typeof nextTrack === "object" ? nextTrack.file : null;
+            if (nextFile) {
+                session.title = nextTitle;
+                session.query = nextTitle;
+                session.fileUrl = `${CONFIG.BASE_URL}/audio/${nextFile}`;
+                session.offset = 0;
+                session.isPaused = false;
+                session.volume = 1.0;
+                r.redirect(`${CONFIG.BASE_URL}/player-play`);
+                return res.type("text/xml").send(r.toString());
+            }
+            const { searchAndDownloadMusic } = await import("./music.js");
+            searchAndDownloadMusic(req.body.CallSid, nextTitle, { keepPlaylist: true });
+            r.redirect(`${CONFIG.BASE_URL}/music/wait-loop`);
+            return res.type("text/xml").send(r.toString());
+        }
     }
 
     if (key === "#") {
@@ -676,8 +802,8 @@ export async function handlePlayerAction(req, res) {
 
     if (key === "8") {
         const savePrompt = isEn
-            ? "Save menu. Press 1 for favorites, 2 for playlists, Star to cancel."
-            : "תפריט שמירה. לחץ 1 למועדפים, 2 לפלייליסט, כוכבית לביטול.";
+            ? "Save menu. Press 1 for Favorites, 2 for Workout, 3 for Chill, 4 for Driving, Star to cancel."
+            : "תפריט שמירה. לחץ 1 למועדפים, 2 לאימון, 3 לצ'יל, 4 לנסיעה, כוכבית לביטול.";
         await gatherPlayOrSay(
             r,
             savePrompt,
@@ -725,21 +851,26 @@ export async function handlePlayerSave(req, res) {
     const key = req.body.Digits;
     const track = session.title || session.query;
 
+    if (key === "#") {
+        r.redirect(`${CONFIG.BASE_URL}/voice-command`);
+        return res.type("text/xml").send(r.toString());
+    }
+
+    const playlistMap = {
+        "1": "Favorites",
+        "2": "Workout",
+        "3": "Chill",
+        "4": "Driving"
+    };
+    const targetPlaylist = playlistMap[key];
+
     try {
-        if (key === "1") {
-            if (track) {
-                await saveLikedSong(phone, track);
-                console.log(`[Player] ❤️ [Call: ${req.body.CallSid}] Saved to favorites: "${track}"`);
-                const msg = isEn ? "Song saved to favorites." : "השיר נשמר במועדפים.";
-                await playMessage(r, msg, ttsOpts);
-            }
-        } else if (key === "2") {
-            if (track) {
-                await addToPlaylist(phone, "My Playlist", track);
-                console.log(`[Player] 📋 [Call: ${req.body.CallSid}] Added to playlist: "${track}"`);
-                const msg = isEn ? "Added to playlist." : "השיר נוסף לפלייליסט.";
-                await playMessage(r, msg, ttsOpts);
-            }
+        if (targetPlaylist && track) {
+            if (key === "1") await saveLikedSong(phone, track);
+            await addToPlaylist(phone, targetPlaylist, track);
+            console.log(`[Player] 💾 [Call: ${req.body.CallSid}] Saved "${track}" to playlist "${targetPlaylist}"`);
+            const msg = isEn ? `Added to ${targetPlaylist}.` : `נוסף ל${targetPlaylist}.`;
+            await playMessage(r, msg, ttsOpts);
         }
     } catch (err) {
         console.error(`[Player] ❌ Error saving song:`, err.message);
@@ -766,8 +897,9 @@ export async function handlePlayerPostFinish(req, res) {
         // Seamless auto-continuation for long podcasts split into fast low-bandwidth chunks
         if (!key && session.type === "podcast" && session.lastChunkCapped) {
             session.lastChunkCapped = false;
-            session.offset = (session.lastChunkStartOffset || session.offset || 0) + (session.lastChunkDuration || PODCAST_COLD_CHUNK_SECONDS);
-            console.log(`[Player] ⏭️ [Call: ${req.body.CallSid}] Continuing next podcast chunk at ${session.offset}s`);
+            const adv = (session.lastChunkDuration || PODCAST_COLD_CHUNK_SECONDS) * (session.speed || 1.0);
+            session.offset = Math.round((session.lastChunkStartOffset || session.offset || 0) + adv);
+            console.log(`[Player] ⏭️ [Call: ${req.body.CallSid}] Continuing next podcast chunk at ${session.offset}s (spd=${session.speed || 1.0}x)`);
             r.redirect(`${CONFIG.BASE_URL}/player-play`);
             return res.type("text/xml").send(r.toString());
         }

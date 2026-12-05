@@ -3,12 +3,15 @@
 // Universal Telephony AI Assistant, Streaming Music Engine, Podcasts & Ynet News
 // ==============================================================================
 import express from "express";
+import http from "http";
 import path from "path";
 import fs from "fs";
 import { CONFIG } from "./src/config.js";
 import { initDB, saveTrackToGridFS, ensureTrackCachedOnDisk } from "./src/db.js";
 import { warmupStaticPrompts } from "./src/services/tts.js";
 import { ensureYtDlpBinary } from "./src/services/music.js";
+import { attachMediaStreamServer } from "./src/services/liveCall.js";
+import { warmupWhatsNew, clearCallWelcome } from "./src/services/whatsNew.js";
 import { recordFailure, trackOutboundBytes, getFailureSummary, metrics } from "./src/services/logger.js";
 
 // Core Services
@@ -31,6 +34,7 @@ import albumRoutes from "./src/routes/albumRoutes.js";
 import podcastRoutes from "./src/routes/podcastRoutes.js";
 import newsRoutes from "./src/routes/newsRoutes.js";
 import voiceCommandRoutes from "./src/routes/voiceCommandRoutes.js";
+import youtubeRoutes from "./src/routes/youtubeRoutes.js";
 
 const app = express();
 app.use(express.urlencoded({ extended: false }));
@@ -254,12 +258,14 @@ app.use("/chat", geminiChatRoutes);        // /chat/menu, /chat/process-speech, 
 app.use("/music", musicRoutes);            // /music/menu, /music/process-search, /music/browse...
 app.use("/albums", albumRoutes);          // /albums/menu, /albums/select, /albums/browse...
 app.use("/podcasts", podcastRoutes);      // /podcasts/menu, /podcasts/browse...
+app.use("/youtube", youtubeRoutes);        // /youtube/menu, /youtube/browse...
 app.use("/news", newsRoutes);              // /news/menu, /news/read, /news/action...
 app.use("/voice-command", voiceCommandRoutes); // #, universal voice command shortcut & notes
 
 // Twilio Call Status Callback (saves podcast progress automatically if caller hangs up mid-episode)
 app.all("/call-status", async (req, res) => {
     try {
+        clearCallWelcome(req.body?.CallSid);
         await saveActivePodcastProgress(req.body?.CallSid, req.body?.From);
     } catch (_) {}
     res.status(200).send("OK");
@@ -291,12 +297,16 @@ app.use((err, req, res, next) => {
 // ------------------------------------------------------------------------------
 async function startServer() {
     await initDB();
-    app.listen(CONFIG.PORT, () => {
+    const httpServer = http.createServer(app);
+    attachMediaStreamServer(httpServer);
+
+    httpServer.listen(CONFIG.PORT, () => {
         console.log(`====================================================`);
         console.log(`🚀 Voice OS v10.1 (Low-Bandwidth Edition) running on Port ${CONFIG.PORT}`);
         console.log(`🌐 Base URL: ${CONFIG.BASE_URL}`);
         console.log(`====================================================`);
         warmupStaticPrompts().catch(() => {});
+        warmupWhatsNew().catch(() => {});
         ensureYtDlpBinary().catch((err) => console.warn("[Startup] yt-dlp binary check:", err.message));
         // NOTE: Startup podcast bulk-downloading removed to prevent Render 512MB OOM crashes and 5GB bandwidth exhaustion!
         // Podcasts now stream on-demand in 0.14s at 20kbps directly via FFmpeg HTTP Range / pipe!

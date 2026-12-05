@@ -18,6 +18,7 @@ import {
     getLikedSongs,
     removeLikedSong,
     getPlaylists,
+    removeSongFromPlaylist,
     updateUserSettings
 } from "../db.js";
 
@@ -28,7 +29,13 @@ const musicBrowserSessions = new Map();
 
 function getBrowseSession(callSid) {
     if (!musicBrowserSessions.has(callSid)) {
-        musicBrowserSessions.set(callSid, { type: "history", list: [], index: 0 });
+        musicBrowserSessions.set(callSid, {
+            type: "history",
+            playlistName: "",
+            playlistKeys: [],
+            list: [],
+            index: 0
+        });
     }
     return musicBrowserSessions.get(callSid);
 }
@@ -54,7 +61,7 @@ router.all("/menu", async (req, res) => {
         `${CONFIG.BASE_URL}/music/menu-action`,
         1,
         8,
-        { voice: isEn ? user.settings?.english_voice : user.settings?.hebrew_voice }
+        getUserTtsOptions(user)
     );
 
     r.redirect(`${CONFIG.BASE_URL}/twiml`);
@@ -121,14 +128,8 @@ router.all("/menu-action", async (req, res) => {
     }
 
     if (key === "4") {
-        // Playlists
-        browse.type = "playlist";
-        const playlists = await getPlaylists(caller);
-        const allSongs = Object.values(playlists).flat();
-        browse.list = allSongs.sort(() => Math.random() - 0.5); // Shuffle
-        browse.index = 0;
-        console.log(`[Music] 🔀 [Call: ${req.body.CallSid}] Browsing shuffled playlist (${browse.list.length} tracks)`);
-        r.redirect(`${CONFIG.BASE_URL}/music/browse`);
+        // Named Playlists Management
+        r.redirect(`${CONFIG.BASE_URL}/music/playlists`);
         return res.type("text/xml").send(r.toString());
     }
 
@@ -280,7 +281,9 @@ router.all("/wait-loop", async (req, res) => {
         playerState.offset = 0;
         playerState.isPaused = false;
         playerState.volume = 1.0;
-        playerState.playlist = null;
+        if (!task.keepPlaylist) {
+            playerState.playlist = null;
+        }
         playerState.returnUrl = `${CONFIG.BASE_URL}/music/menu`;
 
         r.redirect(`${CONFIG.BASE_URL}/player-play`);
@@ -323,9 +326,10 @@ router.all("/browse", async (req, res) => {
 
     const currentItem = browse.list[browse.index];
     const ttsOpts = getUserTtsOptions(user);
+    const canRemove = browse.type === "likes" || browse.type === "playlist";
     const tailText = isEn
-        ? `Press 5 to play, 6 for next, 4 for previous.${browse.type === "likes" ? " 9 to remove." : ""} Star to return.`
-        : `לחץ 5 להשמעה, 6 להבא, 4 לקודם.${browse.type === "likes" ? " 9 למחיקה." : ""} כוכבית לחזרה.`;
+        ? `Press 5 to play, 6 for next, 4 for previous.${canRemove ? " 9 to remove." : ""} Star to return.`
+        : `לחץ 5 להשמעה, 6 להבא, 4 לקודם.${canRemove ? " 9 למחיקה." : ""} כוכבית לחזרה.`;
 
     await gatherSegmentsOrSay(
         r,
@@ -397,21 +401,155 @@ router.all("/browse-action", async (req, res) => {
         return res.type("text/xml").send(r.toString());
     }
 
-    if (key === "9" && browse.type === "likes") {
+    if (key === "9" && (browse.type === "likes" || browse.type === "playlist")) {
         const itemToRemove = browse.list[browse.index];
-        await removeLikedSong(caller, itemToRemove);
-        browse.list = await getLikedSongs(caller);
+        const ttsOpts = getUserTtsOptions(user);
+        if (browse.type === "likes") {
+            await removeLikedSong(caller, itemToRemove);
+            browse.list = await getLikedSongs(caller);
+        } else {
+            await removeSongFromPlaylist(caller, browse.playlistName, itemToRemove);
+            const pls = await getPlaylists(caller);
+            browse.list = pls[browse.playlistName] || [];
+        }
         browse.index = 0;
-        console.log(`[Music] 🗑️ [Call: ${req.body.CallSid}] Removed from likes: "${itemToRemove}"`);
-        const remMsg = isEn ? "Track removed from favorites." : "השיר הוסר.";
-        await playInterruptible(r, remMsg, `${CONFIG.BASE_URL}/music/browse`, {
-            voice: isEn ? user.settings?.english_voice : user.settings?.hebrew_voice
-        });
+        console.log(`[Music] 🗑️ [Call: ${req.body.CallSid}] Removed track "${itemToRemove}" from ${browse.type === "likes" ? "Favorites" : browse.playlistName}`);
+        const remMsg = isEn ? "Track removed." : "השיר הוסר.";
+        await playInterruptible(r, remMsg, `${CONFIG.BASE_URL}/music/browse`, ttsOpts);
         r.redirect(`${CONFIG.BASE_URL}/music/browse`);
         return res.type("text/xml").send(r.toString());
     }
 
     r.redirect(`${CONFIG.BASE_URL}/music/browse`);
+    res.type("text/xml").send(r.toString());
+});
+
+/**
+ * Named Playlists Selector: /music/playlists
+ */
+router.all("/playlists", async (req, res) => {
+    const r = new VoiceResponse();
+    const caller = req.body.From;
+    const user = await getUser(caller);
+    const isEn = user.settings?.language !== "he";
+    const ttsOpts = getUserTtsOptions(user);
+    const browse = getBrowseSession(req.body.CallSid);
+
+    const pls = await getPlaylists(caller);
+    const preferredOrder = ["Workout", "Chill", "Driving", "Favorites"];
+    const extraKeys = Object.keys(pls).filter(k => !preferredOrder.includes(k) && pls[k]?.length > 0);
+    const keys = [...preferredOrder, ...extraKeys].slice(0, 8);
+    browse.playlistKeys = keys;
+
+    const listDescEn = keys.map((k, idx) => `${idx + 1} for ${k} with ${(pls[k] || []).length} songs`).join(", ");
+    const listDescHe = keys.map((k, idx) => `${idx + 1} ל${k} עם ${(pls[k] || []).length} שירים`).join(", ");
+    const prompt = isEn
+        ? `Playlists. Press ${listDescEn}, or Star for music menu.`
+        : `פלייליסטים: ${listDescHe}, או כוכבית לתפריט המוזיקה.`;
+
+    await gatherSegmentsOrSay(r, [{ text: prompt }], `${CONFIG.BASE_URL}/music/playlist-select`, 1, 10, ttsOpts);
+    r.redirect(`${CONFIG.BASE_URL}/music/menu`);
+    res.type("text/xml").send(r.toString());
+});
+
+router.all("/playlist-select", async (req, res) => {
+    const r = new VoiceResponse();
+    const caller = req.body.From;
+    const user = await getUser(caller);
+    const isEn = user.settings?.language !== "he";
+    const ttsOpts = getUserTtsOptions(user);
+    const browse = getBrowseSession(req.body.CallSid);
+    const key = req.body.Digits;
+
+    if (key === "#") {
+        r.redirect(`${CONFIG.BASE_URL}/voice-command`);
+        return res.type("text/xml").send(r.toString());
+    }
+    if (key === "*") {
+        r.redirect(`${CONFIG.BASE_URL}/music/menu`);
+        return res.type("text/xml").send(r.toString());
+    }
+
+    const idx = parseInt(key, 10) - 1;
+    const plName = browse.playlistKeys?.[idx];
+    if (!plName) {
+        r.redirect(`${CONFIG.BASE_URL}/music/playlists`);
+        return res.type("text/xml").send(r.toString());
+    }
+
+    const pls = await getPlaylists(caller);
+    const tracks = pls[plName] || [];
+    if (tracks.length === 0) {
+        const msg = isEn ? `${plName} is empty. Press 8 while playing a song to add tracks to it.` : `${plName} ריק כרגע. לחץ 8 בזמן ניגון שיר כדי לשמור אליו.`;
+        await playInterruptible(r, msg, `${CONFIG.BASE_URL}/music/playlists`, ttsOpts);
+        r.redirect(`${CONFIG.BASE_URL}/music/playlists`);
+        return res.type("text/xml").send(r.toString());
+    }
+
+    browse.type = "playlist";
+    browse.playlistName = plName;
+    browse.list = [...tracks];
+    browse.index = 0;
+    r.redirect(`${CONFIG.BASE_URL}/music/playlist-options`);
+    res.type("text/xml").send(r.toString());
+});
+
+router.all("/playlist-options", async (req, res) => {
+    const r = new VoiceResponse();
+    const user = await getUser(req.body.From);
+    const isEn = user.settings?.language !== "he";
+    const ttsOpts = getUserTtsOptions(user);
+    const browse = getBrowseSession(req.body.CallSid);
+
+    if (!browse.playlistName || !browse.list?.length) {
+        r.redirect(`${CONFIG.BASE_URL}/music/playlists`);
+        return res.type("text/xml").send(r.toString());
+    }
+
+    const prompt = isEn
+        ? `${browse.playlistName}, ${browse.list.length} songs. Press 1 to play sequentially, 2 to shuffle, 5 to browse or remove songs, Star for playlists.`
+        : `${browse.playlistName}, ${browse.list.length} שירים. לחץ 1 לניגון רצוף, 2 לערבוב, 5 לדפדוף או מחיקה, כוכבית לרשימה.`;
+
+    await gatherSegmentsOrSay(r, [{ text: prompt }], `${CONFIG.BASE_URL}/music/playlist-options-action`, 1, 8, ttsOpts);
+    r.redirect(`${CONFIG.BASE_URL}/music/playlists`);
+    res.type("text/xml").send(r.toString());
+});
+
+router.all("/playlist-options-action", async (req, res) => {
+    const r = new VoiceResponse();
+    const browse = getBrowseSession(req.body.CallSid);
+    const key = req.body.Digits;
+
+    if (key === "#") {
+        r.redirect(`${CONFIG.BASE_URL}/voice-command`);
+        return res.type("text/xml").send(r.toString());
+    }
+    if (key === "*") {
+        r.redirect(`${CONFIG.BASE_URL}/music/playlists`);
+        return res.type("text/xml").send(r.toString());
+    }
+
+    if ((key === "1" || key === "2") && browse.list?.length > 0) {
+        const ordered = key === "2" ? [...browse.list].sort(() => Math.random() - 0.5) : [...browse.list];
+        const firstSong = ordered[0];
+        const playerState = getPlayerSession(req.body.CallSid);
+        playerState.playlist = {
+            name: browse.playlistName,
+            tracks: ordered.map(t => ({ title: t, file: null })),
+            currentIndex: 0
+        };
+        searchAndDownloadMusic(req.body.CallSid, firstSong, { keepPlaylist: true });
+        r.redirect(`${CONFIG.BASE_URL}/music/wait-loop`);
+        return res.type("text/xml").send(r.toString());
+    }
+
+    if (key === "5") {
+        browse.index = 0;
+        r.redirect(`${CONFIG.BASE_URL}/music/browse`);
+        return res.type("text/xml").send(r.toString());
+    }
+
+    r.redirect(`${CONFIG.BASE_URL}/music/playlist-options`);
     res.type("text/xml").send(r.toString());
 });
 
