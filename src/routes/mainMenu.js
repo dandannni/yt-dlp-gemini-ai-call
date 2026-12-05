@@ -3,7 +3,7 @@ import twilio from "twilio";
 import { CONFIG } from "../config.js";
 import { gatherSegmentsOrSay, getUserTtsOptions } from "../services/tts.js";
 import { getWhatsNewSegments } from "../services/whatsNew.js";
-import { getUser } from "../db.js";
+import { getUser, isCallerVerified, isWhatsNewEnabled } from "../db.js";
 
 const router = express.Router();
 const VoiceResponse = twilio.twiml.VoiceResponse;
@@ -15,8 +15,8 @@ router.all("/twiml", async (req, res) => {
     const caller = req.body.From;
     const r = new VoiceResponse();
 
-    // Caller whitelist verification
-    if (CONFIG.VERIFIED_CALLERS.length > 0 && !CONFIG.VERIFIED_CALLERS.includes(caller)) {
+    // Dynamic caller whitelist verification (backed by MongoDB system_config + memory cache)
+    if (!isCallerVerified(caller)) {
         console.warn(`[Security] 🚫 Unauthorized call attempt from ${caller}`);
         r.reject();
         return res.type("text/xml").send(r.toString());
@@ -28,7 +28,8 @@ router.all("/twiml", async (req, res) => {
 
     console.log(`[Menu] 📞 [Call: ${req.body.CallSid}] Main menu presented to ${caller} (Language: ${user.settings?.language || "en"})`);
 
-    const whatsNew = await getWhatsNewSegments(req.body.CallSid, user, isEn);
+    const whatsNewActive = isWhatsNewEnabled() && user.settings?.whats_new_enabled !== false;
+    const whatsNew = whatsNewActive ? await getWhatsNewSegments(req.body.CallSid, user, isEn) : [];
     const menuPrompt = whatsNew.length > 0
         ? (isEn
             ? "Press 1 for AI Assistant, 2 for Music, 3 for Podcasts, 4 for News, 7 for Featured Albums, 0 for Settings, or Pound anytime for voice commands."

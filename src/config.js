@@ -31,7 +31,7 @@ export const CONFIG = {
         process.env.GEMINI_API_KEY_2,
         process.env.GEMINI_API_KEY_3
     ].filter(Boolean),
-    MONGODB_URI: process.env.MONGODB_URI || "mongodb+srv://daniellevyil_db_user:7vR9tmgRNhnsVKnu@cluster0.4puoaho.mongodb.net"
+    MONGODB_URI: process.env.MONGODB_URI !== undefined ? process.env.MONGODB_URI : "mongodb+srv://daniellevyil_db_user:7vR9tmgRNhnsVKnu@cluster0.4puoaho.mongodb.net"
 };
 
 if (!fs.existsSync(CONFIG.DOWNLOAD_DIR)) {
@@ -44,4 +44,21 @@ if (!fs.existsSync(CONFIG.DOWNLOAD_DIR)) {
 
 export function isHebrewText(text) {
     return /[\u0590-\u05FF]/.test(text || "");
+}
+
+/**
+ * Normalize phone numbers to E.164 (e.g. "054-849-8889" -> "+972548498889").
+ * Returns null if the resulting value is not a valid E.164 number.
+ */
+export function normalizePhone(raw) {
+    if (raw === null || raw === undefined) return null;
+    let s = String(raw).trim().replace(/[\s\-().]/g, "");
+    if (!s) return null;
+    if (s.startsWith("00")) s = "+" + s.slice(2);
+    if (/^0[2-9]\d{7,8}$/.test(s)) {
+        s = "+972" + s.slice(1);
+    } else if (/^972\d{8,9}$/.test(s)) {
+        s = "+" + s;
+    }
+    return /^\+[1-9]\d{7,14}$/.test(s) ? s : null;
 }

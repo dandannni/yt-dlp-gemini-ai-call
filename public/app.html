@@ -1,0 +1,1636 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="theme-color" content="#04070e">
+<title>VOICE OS // MOBILE HUD</title>
+<style>
+:root {
+  --bg: #04070e;
+  --surface: rgba(11, 17, 30, 0.84);
+  --surface-2: rgba(16, 25, 44, 0.88);
+  --border: rgba(56, 189, 248, 0.16);
+  --border-bright: rgba(34, 211, 238, 0.42);
+  --text: #f1f5f9;
+  --muted: #8b9bb4;
+  --cyan: #22d3ee;
+  --indigo: #6366f1;
+  --violet: #a855f7;
+  --emerald: #10b981;
+  --amber: #f59e0b;
+  --rose: #f43f5e;
+  --radius: 14px;
+}
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+html, body {
+  margin: 0;
+  padding: 0;
+  background-color: var(--bg);
+  color: var(--text);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Inter", Helvetica, Arial, sans-serif;
+  line-height: 1.45;
+  min-height: 100dvh;
+}
+body {
+  display: flex;
+  justify-content: center;
+  background-image:
+    radial-gradient(ellipse 80% 45% at 20% 0%, rgba(34, 211, 238, 0.14), transparent 60%),
+    radial-gradient(ellipse 70% 45% at 90% 100%, rgba(99, 102, 241, 0.14), transparent 60%),
+    linear-gradient(rgba(34, 211, 238, 0.03) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(34, 211, 238, 0.03) 1px, transparent 1px);
+  background-size: 100% 100%, 100% 100%, 26px 26px, 26px 26px;
+  background-attachment: fixed;
+}
+.shell {
+  width: 100%;
+  max-width: 480px;
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  border-left: 1px solid rgba(34, 211, 238, 0.1);
+  border-right: 1px solid rgba(34, 211, 238, 0.1);
+  background: linear-gradient(180deg, rgba(4, 7, 14, 0.35), rgba(4, 7, 14, 0.8));
+}
+.shell::before {
+  content: "";
+  position: fixed;
+  top: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 100%;
+  max-width: 480px;
+  height: 2px;
+  background: linear-gradient(90deg, transparent, var(--cyan), var(--indigo), transparent);
+  z-index: 40;
+  pointer-events: none;
+}
+header.topbar {
+  position: sticky;
+  top: 0;
+  z-index: 25;
+  background: rgba(5, 9, 18, 0.84);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border-bottom: 1px solid var(--border);
+  padding: 12px 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-weight: 800;
+  font-size: 15px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.beacon {
+  position: relative;
+  width: 10px;
+  height: 10px;
+  border-radius: 999px;
+  background: var(--cyan);
+  box-shadow: 0 0 12px var(--cyan);
+}
+.beacon::after {
+  content: "";
+  position: absolute;
+  inset: -4px;
+  border-radius: 999px;
+  border: 1px solid var(--cyan);
+  animation: pulseRing 2.2s cubic-bezier(0.2, 0.7, 0.2, 1) infinite;
+}
+@keyframes pulseRing {
+  0% { transform: scale(0.7); opacity: 0.9; }
+  100% { transform: scale(1.9); opacity: 0; }
+}
+.topbar-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+select.phone-select, input, textarea {
+  background: rgba(5, 9, 19, 0.92);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 10px 12px;
+  font-size: 16px;
+  font-family: inherit;
+  width: 100%;
+  outline: none;
+  transition: border-color 0.18s, box-shadow 0.18s;
+}
+select.phone-select {
+  width: auto;
+  max-width: 156px;
+  padding: 6px 10px;
+  font-size: 12px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  min-height: 36px;
+}
+input:focus, textarea:focus, select:focus {
+  border-color: var(--cyan);
+  box-shadow: 0 0 0 3px rgba(34, 211, 238, 0.14);
+}
+button {
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  min-height: 44px;
+  padding: 10px 14px;
+  cursor: pointer;
+  color: var(--text);
+  background: rgba(19, 29, 51, 0.9);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  transition: transform 0.1s, border-color 0.15s, box-shadow 0.18s, opacity 0.15s;
+}
+button:active { transform: scale(0.98); }
+button:disabled { opacity: 0.42; cursor: not-allowed; }
+.btn-primary {
+  background: linear-gradient(135deg, #22d3ee 0%, #3b82f6 52%, #6366f1 100%);
+  border-color: rgba(255, 255, 255, 0.22);
+  color: #030712;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  box-shadow: 0 6px 20px rgba(34, 211, 238, 0.25), inset 0 1px 0 rgba(255, 255, 255, 0.45);
+}
+.btn-danger {
+  background: rgba(244, 63, 94, 0.12);
+  border-color: rgba(244, 63, 94, 0.36);
+  color: #fda4af;
+}
+.btn-danger.armed {
+  background: var(--rose);
+  border-color: #fb7185;
+  color: #fff;
+  box-shadow: 0 0 16px rgba(244, 63, 94, 0.45);
+}
+.btn-ghost {
+  background: rgba(15, 23, 42, 0.72);
+  border-color: var(--border);
+}
+.btn-ghost:hover { border-color: var(--border-bright); }
+.btn-sm {
+  min-height: 36px;
+  padding: 6px 11px;
+  font-size: 12px;
+}
+.btn-icon {
+  min-height: 44px;
+  min-width: 44px;
+  padding: 0 10px;
+  flex-shrink: 0;
+}
+main.content {
+  flex: 1;
+  padding: 16px 15px calc(92px + env(safe-area-inset-bottom));
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.card {
+  position: relative;
+  background: var(--surface);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+}
+.hud-corners::before,
+.hud-corners::after {
+  content: "";
+  position: absolute;
+  width: 12px;
+  height: 12px;
+  pointer-events: none;
+}
+.hud-corners::before {
+  top: -1px;
+  left: -1px;
+  border-top: 2px solid var(--cyan);
+  border-left: 2px solid var(--cyan);
+  border-top-left-radius: var(--radius);
+}
+.hud-corners::after {
+  bottom: -1px;
+  right: -1px;
+  border-bottom: 2px solid var(--indigo);
+  border-right: 2px solid var(--indigo);
+  border-bottom-right-radius: var(--radius);
+}
+.card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.card-title {
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text);
+  margin: 0;
+}
+.hud-kicker {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.11em;
+  text-transform: uppercase;
+  color: var(--cyan);
+}
+.muted { color: var(--muted); font-size: 12.5px; }
+.mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  border: 1px solid rgba(255,255,255,0.08);
+  background: rgba(255,255,255,0.05);
+  color: var(--text);
+}
+.pill.ok { background: rgba(16, 185, 129, 0.14); border-color: rgba(16, 185, 129, 0.35); color: #6ee7b7; }
+.pill.warn { background: rgba(245, 158, 11, 0.15); border-color: rgba(245, 158, 11, 0.35); color: #fcd34d; }
+.pill.err { background: rgba(244, 63, 94, 0.15); border-color: rgba(244, 63, 94, 0.38); color: #fda4af; }
+.pill.info { background: rgba(34, 211, 238, 0.14); border-color: rgba(34, 211, 238, 0.36); color: #67e8f9; }
+.grid-2 {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 10px;
+}
+.stat-box {
+  position: relative;
+  background: rgba(9, 14, 26, 0.85);
+  border: 1px solid rgba(56, 189, 248, 0.14);
+  border-radius: 12px;
+  padding: 11px 12px;
+  overflow: hidden;
+}
+.stat-box::before {
+  content: "";
+  position: absolute;
+  top: 0; left: 0; right: 0;
+  height: 2px;
+  background: linear-gradient(90deg, var(--cyan), transparent);
+  opacity: 0.7;
+}
+.stat-val {
+  font-size: 21px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  color: #fff;
+}
+.stat-lbl {
+  font-size: 10.5px;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  margin-top: 2px;
+}
+.progress-track {
+  position: relative;
+  width: 100%;
+  height: 10px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  overflow: hidden;
+}
+.progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--emerald), var(--cyan), var(--indigo));
+  box-shadow: 0 0 12px rgba(34, 211, 238, 0.5);
+  transition: width 0.25s ease;
+}
+.progress-fill.high {
+  background: linear-gradient(90deg, var(--amber), var(--rose));
+  box-shadow: 0 0 12px rgba(244, 63, 94, 0.5);
+}
+.meter-ticks {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 4px;
+  font-size: 10px;
+  color: rgba(139, 155, 180, 0.65);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+.row { display: flex; flex-direction: row; align-items: center; gap: 8px; }
+.row-between { display: flex; flex-direction: row; align-items: center; justify-content: space-between; gap: 8px; }
+.wrap { flex-wrap: wrap; }
+.switch {
+  position: relative;
+  width: 54px;
+  height: 30px;
+  flex-shrink: 0;
+}
+.switch input { opacity: 0; width: 0; height: 0; position: absolute; }
+.slider {
+  position: absolute;
+  inset: 0;
+  background: #172033;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background 0.2s, box-shadow 0.2s;
+  border: 1px solid var(--border);
+}
+.slider::before {
+  content: "";
+  position: absolute;
+  width: 22px;
+  height: 22px;
+  left: 3px;
+  top: 3px;
+  background: #cbd5e1;
+  border-radius: 50%;
+  transition: transform 0.2s, background 0.2s;
+}
+.switch input:checked + .slider {
+  background: rgba(16, 185, 129, 0.3);
+  border-color: var(--emerald);
+  box-shadow: 0 0 14px rgba(16, 185, 129, 0.35);
+}
+.switch input:checked + .slider::before {
+  transform: translateX(24px);
+  background: #6ee7b7;
+}
+.segmented {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 6px;
+  background: rgba(8, 13, 25, 0.9);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 4px;
+}
+.segmented button {
+  min-height: 38px;
+  background: transparent;
+  border-color: transparent;
+  color: var(--muted);
+  border-radius: 9px;
+}
+.segmented button.active {
+  background: linear-gradient(135deg, rgba(34, 211, 238, 0.16), rgba(99, 102, 241, 0.18));
+  color: #fff;
+  border-color: var(--border-bright);
+}
+.item-card {
+  background: rgba(10, 15, 28, 0.85);
+  border: 1px solid rgba(56, 189, 248, 0.12);
+  border-radius: 12px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.note-text {
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-size: 14px;
+}
+.chat-bubble {
+  padding: 10px 12px;
+  border-radius: 12px;
+  font-size: 14px;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-width: 92%;
+}
+.chat-bubble.user {
+  align-self: flex-end;
+  background: linear-gradient(135deg, rgba(99, 102, 241, 0.28), rgba(59, 130, 246, 0.22));
+  border: 1px solid rgba(129, 140, 248, 0.42);
+}
+.chat-bubble.model {
+  align-self: flex-start;
+  background: rgba(11, 18, 34, 0.94);
+  border: 1px solid rgba(34, 211, 238, 0.22);
+}
+.chat-stack { display: flex; flex-direction: column; gap: 8px; }
+
+.bottom-nav {
+  position: fixed;
+  bottom: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 100%;
+  max-width: 480px;
+  z-index: 30;
+  background: rgba(5, 9, 18, 0.92);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border-top: 1px solid var(--border);
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  padding: 6px 8px calc(6px + env(safe-area-inset-bottom));
+  gap: 4px;
+}
+.nav-btn {
+  min-height: 52px;
+  padding: 6px 4px;
+  background: transparent;
+  border-color: transparent;
+  color: var(--muted);
+  flex-direction: column;
+  gap: 4px;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  border-radius: 11px;
+}
+.nav-btn svg { width: 19px; height: 19px; stroke: currentColor; fill: none; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+.nav-btn.active {
+  color: var(--cyan);
+  background: linear-gradient(180deg, rgba(34, 211, 238, 0.14), rgba(99, 102, 241, 0.08));
+  border-color: rgba(34, 211, 238, 0.28);
+  box-shadow: inset 0 1px 0 rgba(34, 211, 238, 0.28);
+}
+
+.login-wrap {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: 24px 16px;
+  gap: 16px;
+}
+.crest-box {
+  width: 56px;
+  height: 56px;
+  border-radius: 16px;
+  display: grid;
+  place-items: center;
+  background: linear-gradient(135deg, rgba(34, 211, 238, 0.18), rgba(99, 102, 241, 0.2));
+  border: 1px solid var(--border-bright);
+  box-shadow: 0 0 28px rgba(34, 211, 238, 0.22);
+  color: var(--cyan);
+}
+.file-drop {
+  position: relative;
+  border: 1px dashed rgba(34, 211, 238, 0.36);
+  background: rgba(6, 11, 22, 0.72);
+  border-radius: 12px;
+  padding: 14px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  cursor: pointer;
+}
+.file-drop input[type="file"] {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+  width: 100%;
+  height: 100%;
+}
+.eq {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 14px;
+}
+.eq i {
+  display: block;
+  width: 3px;
+  background: var(--cyan);
+  border-radius: 2px;
+  animation: eqPulse 0.75s ease-in-out infinite alternate;
+}
+.eq i:nth-child(2) { animation-delay: 0.18s; }
+.eq i:nth-child(3) { animation-delay: 0.36s; }
+.eq i:nth-child(4) { animation-delay: 0.12s; }
+@keyframes eqPulse {
+  from { height: 4px; opacity: 0.6; }
+  to { height: 14px; opacity: 1; }
+}
+.alert {
+  padding: 10px 12px;
+  border-radius: 10px;
+  font-size: 13px;
+  border: 1px solid;
+}
+.alert.err { background: rgba(244, 63, 94, 0.14); border-color: rgba(244, 63, 94, 0.38); color: #fda4af; }
+.hidden { display: none !important; }
+.check-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 13.5px;
+  min-height: 40px;
+  cursor: pointer;
+}
+.check-row input[type="checkbox"] {
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+  accent-color: var(--cyan);
+}
+audio.preview-audio {
+  width: 100%;
+  height: 40px;
+  margin-top: 4px;
+  color-scheme: dark;
+}
+.toast {
+  position: fixed;
+  top: 64px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 50;
+  max-width: 448px;
+  width: calc(100% - 28px);
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: rgba(11, 21, 39, 0.96);
+  backdrop-filter: blur(12px);
+  border: 1px solid var(--border-bright);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 700;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55), 0 0 20px rgba(34, 211, 238, 0.18);
+}
+</style>
+</head>
+<body>
+<div class="shell">
+  <header class="topbar">
+    <div class="brand">
+      <span class="beacon"></span>
+      <span>VOICE OS</span>
+      <span class="pill info">v10.1</span>
+    </div>
+    <div class="topbar-right">
+      <select id="activePhoneSelect" class="phone-select hidden" aria-label="Active profile phone"></select>
+      <button id="refreshBtn" class="btn-ghost btn-sm hidden" type="button" title="Sync Telemetry">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg>
+        <span>SYNC</span>
+      </button>
+    </div>
+  </header>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <!-- Login Terminal -->
+  <section id="loginView" class="login-wrap hidden">
+    <div class="card hud-corners" style="padding: 22px 18px; gap: 16px;">
+      <div class="row" style="gap:14px;">
+        <div class="crest-box" aria-hidden="true">
+          <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2L4 6v6c0 5.5 3.4 10.3 8 11.8 4.6-1.5 8-6.3 8-11.8V6l-8-4z"/><circle cx="12" cy="11" r="2.2"/><path d="M12 13.2V16"/></svg>
+        </div>
+        <div>
+          <div class="hud-kicker">Security Gateway</div>
+          <h1 style="margin:2px 0 2px; font-size:20px; letter-spacing:-0.01em;">Voice OS Command HUD</h1>
+          <div class="muted">Authenticate with a whitelisted number &amp; admin code.</div>
+        </div>
+      </div>
+
+      <div id="loginError" class="alert err hidden"></div>
+
+      <form id="loginForm" style="display:flex; flex-direction:column; gap:13px;">
+        <div>
+          <label class="muted" for="loginPhone" style="display:block; margin-bottom:5px; text-transform:uppercase; font-size:11px; letter-spacing:0.08em;">Caller ID (Phone)</label>
+          <input id="loginPhone" type="tel" autocomplete="tel" placeholder="+9725... or 05..." required>
+        </div>
+        <div>
+          <label class="muted" for="loginPin" style="display:block; margin-bottom:5px; text-transform:uppercase; font-size:11px; letter-spacing:0.08em;">Admin Access Code</label>
+          <div class="row">
+            <input id="loginPin" type="password" maxlength="32" autocomplete="current-password" placeholder="Enter admin code" required>
+            <button id="toggleLoginVis" class="btn-ghost btn-icon" type="button" aria-label="Show or hide admin code">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/></svg>
+            </button>
+          </div>
+        </div>
+        <button id="loginSubmit" class="btn-primary" type="submit">Initialize Session</button>
+      </form>
+    </div>
+  </section>
+
+  <!-- Authenticated Content -->
+  <main id="appMain" class="content hidden"></main>
+
+  <nav id="bottomNav" class="bottom-nav hidden" aria-label="Dashboard tabs">
+    <button class="nav-btn active" data-tab="home" type="button">
+      <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3"/><path d="M12 3v3M21 12h-3M12 21v-3M3 12h3"/></svg>
+      <span>System</span>
+    </button>
+    <button class="nav-btn" data-tab="notes" type="button">
+      <svg viewBox="0 0 24 24"><path d="M4 5h16v12H7l-3 3V5z"/><path d="M8 9h8M8 13h5"/></svg>
+      <span>Memory</span>
+    </button>
+    <button class="nav-btn" data-tab="music" type="button">
+      <svg viewBox="0 0 24 24"><path d="M3 12h3l2-6 4 12 3-8 2 2h4"/></svg>
+      <span>Audio</span>
+    </button>
+    <button class="nav-btn" data-tab="access" type="button">
+      <svg viewBox="0 0 24 24"><path d="M12 2L4 6v6c0 5.5 3.4 10.3 8 11.8 4.6-1.5 8-6.3 8-11.8V6l-8-4z"/><path d="M9.5 12l2 2 3.5-4"/></svg>
+      <span>Access</span>
+    </button>
+  </nav>
+</div>
+
+<script>
+(() => {
+  const RENDER_MONTHLY_CAP_MB = 5120;
+  const state = {
+    tab: "home",
+    notesSubTab: "notes",
+    me: null,
+    selectedPhone: null,
+    status: null,
+    notes: [],
+    chats: { chat_history: [], saved_chats: [] },
+    tracks: [],
+    tracksMongoConnected: true,
+    trackFilter: "",
+    activePreviewFile: null,
+    callers: [],
+    editingNoteIndex: null,
+    armedKey: null,
+    armedTimer: null,
+    uploadBusy: false,
+    uploadProgress: 0,
+    uploadStatusMsg: ""
+  };
+
+  const $ = (id) => document.getElementById(id);
+
+  function showToast(msg) {
+    const t = $("toast");
+    t.textContent = msg;
+    t.classList.remove("hidden");
+    clearTimeout(t._timer);
+    t._timer = setTimeout(() => t.classList.add("hidden"), 3200);
+  }
+
+  function el(tag, attrs = {}, children = []) {
+    const node = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs)) {
+      if (k === "checked" || k === "disabled") {
+        node[k] = Boolean(v);
+        continue;
+      }
+      if (v === null || v === undefined || v === false) continue;
+      if (k === "class") node.className = v;
+      else if (k === "text") node.textContent = v;
+      else if (k.startsWith("on") && typeof v === "function") node.addEventListener(k.slice(2), v);
+      else node.setAttribute(k, v === true ? "" : String(v));
+    }
+    for (const ch of Array.isArray(children) ? children : [children]) {
+      if (ch === null || ch === undefined || ch === false) continue;
+      node.appendChild(typeof ch === "string" ? document.createTextNode(ch) : ch);
+    }
+    return node;
+  }
+
+  function svgEl(markup) {
+    const span = document.createElement("span");
+    span.style.display = "inline-flex";
+    span.style.alignItems = "center";
+    span.innerHTML = markup;
+    return span;
+  }
+
+  function fmtBytes(bytes) {
+    const n = Number(bytes) || 0;
+    if (n < 1024) return `${n} B`;
+    if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+    return `${(n / (1024 * 1024)).toFixed(2)} MB`;
+  }
+
+  function fmtTime(val) {
+    if (!val) return "";
+    try {
+      const d = new Date(val);
+      return Number.isNaN(d.getTime()) ? "" : d.toLocaleString();
+    } catch {
+      return "";
+    }
+  }
+
+  function sanitizeFilenamePreview(raw) {
+    const base = String(raw || "").split(/[\\/]/).pop().trim().toLowerCase();
+    const withoutExt = base.replace(/\.(mp3|wav|m4a|aac|ogg|flac|opus|webm|mp4)$/i, "");
+    let stem = withoutExt.replace(/[^a-z0-9_]+/g, "_").replace(/_+/g, "_").replace(/^_+|_+$/g, "").slice(0, 80);
+    if (!stem) return "";
+    if (/^(prompt|tts|podcast|upload)_/.test(stem)) stem = `track_${stem}`.slice(0, 80);
+    return `${stem}.mp3`;
+  }
+
+  async function api(url, opts = {}) {
+    const init = {
+      method: opts.method || "GET",
+      credentials: "same-origin",
+      headers: { ...(opts.headers || {}) }
+    };
+    if (opts.body !== undefined) {
+      init.headers["Content-Type"] = "application/json";
+      init.body = JSON.stringify(opts.body);
+    }
+    const res = await fetch(url, init);
+    const isJson = (res.headers.get("content-type") || "").includes("application/json");
+    const data = isJson ? await res.json() : await res.text();
+    if (res.status === 401 && url !== "/app/login") {
+      showLoggedOut();
+      throw new Error("Session expired");
+    }
+    if (!res.ok) {
+      throw new Error((data && data.error) || `Request failed (${res.status})`);
+    }
+    return data;
+  }
+
+  function withConfirm(armKey, actionFn) {
+    if (state.armedKey === armKey) {
+      state.armedKey = null;
+      clearTimeout(state.armedTimer);
+      actionFn();
+      return;
+    }
+    state.armedKey = armKey;
+    clearTimeout(state.armedTimer);
+    state.armedTimer = setTimeout(() => {
+      state.armedKey = null;
+      render();
+    }, 3800);
+    render();
+  }
+
+  function stopPreviewAudio() {
+    const audio = document.querySelector("audio.preview-audio");
+    if (audio) {
+      try {
+        audio.pause();
+        audio.removeAttribute("src");
+        audio.load();
+      } catch {}
+    }
+    state.activePreviewFile = null;
+  }
+
+  function showLoggedOut(msg = "") {
+    stopPreviewAudio();
+    state.me = null;
+    $("loginView").classList.remove("hidden");
+    $("appMain").classList.add("hidden");
+    $("bottomNav").classList.add("hidden");
+    $("refreshBtn").classList.add("hidden");
+    $("activePhoneSelect").classList.add("hidden");
+    if (msg) {
+      $("loginError").textContent = msg;
+      $("loginError").classList.remove("hidden");
+    }
+  }
+
+  function showAuthenticated() {
+    $("loginView").classList.add("hidden");
+    $("loginError").classList.add("hidden");
+    $("appMain").classList.remove("hidden");
+    $("bottomNav").classList.remove("hidden");
+    $("refreshBtn").classList.remove("hidden");
+    renderPhoneSwitcher();
+  }
+
+  function renderPhoneSwitcher() {
+    const sel = $("activePhoneSelect");
+    const callers = state.callers.length ? state.callers : (state.me?.callers || []);
+    if (callers.length <= 1) {
+      sel.classList.add("hidden");
+      return;
+    }
+    sel.innerHTML = "";
+    for (const c of callers) {
+      const opt = el("option", { value: c, text: c });
+      if (c === state.selectedPhone) opt.selected = true;
+      sel.appendChild(opt);
+    }
+    sel.classList.remove("hidden");
+  }
+
+  function phoneQuery() {
+    return state.selectedPhone ? `?phone=${encodeURIComponent(state.selectedPhone)}` : "";
+  }
+
+  async function loadTabData(tab = state.tab) {
+    if (!state.me) return;
+    if (tab === "home") {
+      state.status = await api(`/app/api/status${phoneQuery()}`);
+      state.callers = state.status.callers || state.callers;
+      renderPhoneSwitcher();
+    } else if (tab === "notes") {
+      const [nRes, cRes] = await Promise.all([
+        api(`/app/api/notes${phoneQuery()}`),
+        api(`/app/api/chats${phoneQuery()}`)
+      ]);
+      state.notes = nRes.notes || [];
+      state.chats = { chat_history: cRes.chat_history || [], saved_chats: cRes.saved_chats || [] };
+    } else if (tab === "music") {
+      const tRes = await api("/app/api/tracks");
+      state.tracks = tRes.tracks || [];
+      state.tracksMongoConnected = tRes.mongoConnected !== false;
+    } else if (tab === "access") {
+      const cRes = await api("/app/api/callers");
+      state.callers = cRes.callers || [];
+      renderPhoneSwitcher();
+    }
+    render();
+  }
+
+  async function bootstrapSession() {
+    try {
+      const me = await api("/app/api/me");
+      state.me = me;
+      state.callers = me.callers || [me.phone];
+      state.selectedPhone = state.selectedPhone && state.callers.includes(state.selectedPhone)
+        ? state.selectedPhone
+        : me.phone;
+      showAuthenticated();
+      await loadTabData(state.tab);
+    } catch {
+      showLoggedOut();
+    }
+  }
+
+  function renderHomeTab(root) {
+    const st = state.status;
+    if (!st) {
+      root.appendChild(el("div", { class: "card hud-corners" }, el("div", { class: "muted", text: "Syncing telemetry matrix..." })));
+      return;
+    }
+    const mb = Number(st.approxOutboundMB || 0);
+    const pct = Math.min(100, Math.round((mb / RENDER_MONTHLY_CAP_MB) * 100));
+
+    root.appendChild(el("div", { class: "card hud-corners" }, [
+      el("div", { class: "card-header" }, [
+        el("div", {}, [
+          el("div", { class: "hud-kicker", text: "Telemetry Matrix" }),
+          el("h2", { class: "card-title", text: "System & Telephony Core" })
+        ]),
+        el("div", { class: "row" }, [
+          el("span", { class: `pill ${st.mongoConnected ? "ok" : "warn"}`, text: st.mongoConnected ? "Atlas Link" : "Local DB" }),
+          el("span", { class: "pill ok", text: st.status === "ok" ? "Online" : st.status })
+        ])
+      ]),
+      el("div", { class: "muted mono", style: "font-size:11.5px;", text: `BOOT // ${fmtTime(st.startedAt)}` }),
+      el("div", {}, [
+        el("div", { class: "row-between", style: "margin-bottom:6px; font-size:12.5px;" }, [
+          el("span", { text: "Outbound Bandwidth Egress" }),
+          el("span", { class: "mono", style: "color:var(--cyan);", text: `${mb.toFixed(2)} / 5,120 MB` })
+        ]),
+        el("div", { class: "progress-track" }, el("div", {
+          class: `progress-fill ${pct >= 75 ? "high" : ""}`,
+          style: `width:${Math.max(pct, mb > 0 ? 3 : 0)}%`
+        })),
+        el("div", { class: "meter-ticks" }, [
+          el("span", { text: "0%" }),
+          el("span", { text: "25%" }),
+          el("span", { text: "50%" }),
+          el("span", { text: "75%" }),
+          el("span", { text: "100% CAP" })
+        ])
+      ]),
+      el("div", { class: "grid-2" }, [
+        el("div", { class: "stat-box" }, [
+          el("div", { class: "stat-val", text: String(st.totalWebhookRequests ?? 0) }),
+          el("div", { class: "stat-lbl", text: "Twilio Webhooks" })
+        ]),
+        el("div", { class: "stat-box" }, [
+          el("div", { class: "stat-val", text: String(st.totalAudioRequests ?? 0) }),
+          el("div", { class: "stat-lbl", text: "Audio Streams" })
+        ]),
+        el("div", { class: "stat-box" }, [
+          el("div", { class: "stat-val", text: String(st.twilioFallbackTriggers ?? 0) }),
+          el("div", { class: "stat-lbl", text: "Fallbacks" })
+        ]),
+        el("div", { class: "stat-box" }, [
+          el("div", { class: "stat-val", style: (st.failCount || 0) > 0 ? "color:var(--rose);" : "", text: String(st.failCount ?? 0) }),
+          el("div", { class: "stat-lbl", text: "Failures Logged" })
+        ])
+      ])
+    ]));
+
+    // What's New Switch
+    const toggleInput = el("input", { type: "checkbox", checked: Boolean(st.whatsNewEnabled) });
+    toggleInput.addEventListener("change", async () => {
+      const desired = toggleInput.checked;
+      toggleInput.disabled = true;
+      try {
+        const res = await api("/app/api/settings/whats-new", { method: "POST", body: { enabled: desired } });
+        state.status.whatsNewEnabled = res.whatsNewEnabled;
+        showToast(res.whatsNewEnabled ? `"What's New" enabled on /twiml` : `"What's New" muted on /twiml`);
+      } catch (e) {
+        toggleInput.checked = !desired;
+        showToast(e.message);
+      } finally {
+        toggleInput.disabled = false;
+      }
+    });
+
+    root.appendChild(el("div", { class: "card" }, [
+      el("div", { class: "row-between" }, [
+        el("div", {}, [
+          el("div", { class: "hud-kicker", text: "IVR Intro Directive" }),
+          el("div", { class: "card-title", text: `"What's New" Call Opener` }),
+          el("div", { class: "muted", text: "Osim Historia + top headline on incoming calls." })
+        ]),
+        el("label", { class: "switch" }, [toggleInput, el("span", { class: "slider" })])
+      ])
+    ]));
+
+    // Profile Telemetry
+    const us = st.userSummary || {};
+    const lp = us.last_podcast;
+    root.appendChild(el("div", { class: "card" }, [
+      el("div", { class: "card-header" }, [
+        el("div", {}, [
+          el("div", { class: "hud-kicker", text: "Active Identity" }),
+          el("h2", { class: "card-title mono", text: us.phone || state.selectedPhone || "" })
+        ]),
+        el("span", { class: "pill info", text: (us.language || "en").toUpperCase() })
+      ]),
+      el("div", { class: "row wrap" }, [
+        el("span", { class: "pill", text: `Notes ${us.notesCount ?? 0}/30` }),
+        el("span", { class: "pill", text: `Turns ${us.chatTurnsCount ?? 0}` }),
+        el("span", { class: "pill", text: `Saved ${us.savedChatsCount ?? 0}` }),
+        el("span", { class: "pill", text: `Shows ${us.customPodcastsCount ?? 0}` })
+      ]),
+      lp ? el("div", { class: "item-card" }, [
+        el("div", { class: "row-between" }, [
+          el("span", { class: "pill ok", text: "Resume Marker" }),
+          el("span", { class: "muted mono", text: `${Math.floor((lp.offset || 0) / 60)}m ${Math.floor((lp.offset || 0) % 60)}s` })
+        ]),
+        el("div", { dir: "auto", style: "font-weight:700; font-size:14px;", text: lp.title || lp.podcastTitle || "Episode" })
+      ]) : null
+    ]));
+
+    // Failure Stream
+    const failures = st.recentFailures || [];
+    const logNodes = failures.length === 0
+      ? [el("div", { class: "muted", text: "Zero incidents logged since boot." })]
+      : failures.slice(0, 30).map((f) => el("div", { class: "item-card" }, [
+          el("div", { class: "row-between wrap" }, [
+            el("span", { class: "pill err", text: f.category }),
+            el("span", { class: "muted mono", style: "font-size:11px;", text: fmtTime(f.ts) })
+          ]),
+          el("div", { dir: "auto", style: "font-size:13px;", text: f.message }),
+          (f.path || f.status || f.callSid) ? el("div", { class: "muted mono", style: "font-size:11px;", text: `${f.status ? `HTTP ${f.status} ` : ""}${f.path || ""} ${f.callSid ? `[${f.callSid}]` : ""}` }) : null,
+          f.detail ? el("div", { class: "muted mono", style: "font-size:11px; word-break:break-all;", text: f.detail }) : null
+        ]));
+
+    root.appendChild(el("div", { class: "card" }, [
+      el("div", { class: "card-header" }, [
+        el("h2", { class: "card-title", text: `Incident Stream (${failures.length})` }),
+        el("span", { class: "pill", text: "Twilio & 5xx" })
+      ]),
+      ...logNodes
+    ]));
+
+    root.appendChild(el("button", {
+      class: "btn-ghost",
+      type: "button",
+      text: "Terminate Session (Sign Out)",
+      onclick: async () => {
+        try { await api("/app/logout", { method: "POST" }); } catch {}
+        showLoggedOut();
+      }
+    }));
+  }
+
+  function renderNotesTab(root) {
+    root.appendChild(el("div", { class: "segmented" }, [
+      el("button", {
+        type: "button",
+        class: state.notesSubTab === "notes" ? "active" : "",
+        text: `Voice Notes (${state.notes.length}/30)`,
+        onclick: () => { state.notesSubTab = "notes"; render(); }
+      }),
+      el("button", {
+        type: "button",
+        class: state.notesSubTab === "chats" ? "active" : "",
+        text: `AI Chats (${state.chats.saved_chats.length})`,
+        onclick: () => { state.notesSubTab = "chats"; render(); }
+      })
+    ]));
+
+    if (state.notesSubTab === "notes") {
+      const noteInput = el("textarea", { rows: 2, placeholder: "Capture memory or reminder (EN / עברית)...", dir: "auto" });
+      const addForm = el("form", { class: "card hud-corners" }, [
+        el("div", {}, [
+          el("div", { class: "hud-kicker", text: "Memory Node" }),
+          el("div", { class: "card-title", text: "New Voice Note" })
+        ]),
+        noteInput,
+        el("button", { class: "btn-primary", type: "submit", text: "Commit Note" })
+      ]);
+      addForm.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const text = noteInput.value.trim();
+        if (!text) return;
+        try {
+          const res = await api(`/app/api/notes${phoneQuery()}`, { method: "POST", body: { text } });
+          state.notes = res.notes || [];
+          state.editingNoteIndex = null;
+          showToast("Note committed");
+          render();
+        } catch (err) {
+          showToast(err.message);
+        }
+      });
+      root.appendChild(addForm);
+
+      if (state.notes.length === 0) {
+        root.appendChild(el("div", { class: "card" }, el("div", { class: "muted", text: "No voice notes stored yet." })));
+        return;
+      }
+
+      const listCard = el("div", { class: "card" });
+      state.notes.forEach((n, idx) => {
+        const isClip = String(n.text || "").startsWith("Podcast Clip (");
+        const isEditing = state.editingNoteIndex === idx;
+
+        if (isEditing) {
+          const editArea = el("textarea", { rows: 3, dir: "auto" });
+          editArea.value = n.text || "";
+          listCard.appendChild(el("div", { class: "item-card" }, [
+            editArea,
+            el("div", { class: "row" }, [
+              el("button", {
+                class: "btn-primary btn-sm",
+                type: "button",
+                text: "Save",
+                onclick: async () => {
+                  const clean = editArea.value.trim();
+                  if (!clean) return showToast("Note cannot be empty");
+                  try {
+                    const res = await api(`/app/api/notes${phoneQuery()}`, {
+                      method: "PUT",
+                      body: { index: idx, createdAt: n.createdAt, text: clean }
+                    });
+                    state.notes = res.notes || [];
+                    state.editingNoteIndex = null;
+                    showToast("Note updated");
+                    render();
+                  } catch (err) {
+                    showToast(err.message);
+                  }
+                }
+              }),
+              el("button", {
+                class: "btn-ghost btn-sm",
+                type: "button",
+                text: "Cancel",
+                onclick: () => { state.editingNoteIndex = null; render(); }
+              })
+            ])
+          ]));
+        } else {
+          const delArmKey = `note:${idx}:${n.createdAt}`;
+          const isArmed = state.armedKey === delArmKey;
+          listCard.appendChild(el("div", { class: "item-card" }, [
+            el("div", { class: "row-between wrap" }, [
+              isClip ? el("span", { class: "pill warn", text: "Podcast Clip" }) : el("span", { class: "pill info", text: `NODE #${idx + 1}` }),
+              el("span", { class: "muted mono", style: "font-size:11px;", text: fmtTime(n.updatedAt || n.createdAt) })
+            ]),
+            el("div", { class: "note-text", dir: "auto", text: n.text || "" }),
+            el("div", { class: "row" }, [
+              el("button", {
+                class: "btn-ghost btn-sm",
+                type: "button",
+                text: "Edit",
+                onclick: () => { state.editingNoteIndex = idx; render(); }
+              }),
+              el("button", {
+                class: `btn-danger btn-sm ${isArmed ? "armed" : ""}`,
+                type: "button",
+                text: isArmed ? "Confirm Purge" : "Delete",
+                onclick: () => withConfirm(delArmKey, async () => {
+                  try {
+                    const res = await api(`/app/api/notes${phoneQuery()}`, {
+                      method: "DELETE",
+                      body: { index: idx, createdAt: n.createdAt }
+                    });
+                    state.notes = res.notes || [];
+                    showToast("Note deleted");
+                    render();
+                  } catch (err) {
+                    showToast(err.message);
+                  }
+                })
+              })
+            ])
+          ]));
+        }
+      });
+      root.appendChild(listCard);
+    } else {
+      const turns = state.chats.chat_history || [];
+      const clearArmKey = "clear-chat-history";
+      const clearArmed = state.armedKey === clearArmKey;
+
+      root.appendChild(el("div", { class: "card hud-corners" }, [
+        el("div", { class: "card-header" }, [
+          el("h2", { class: "card-title", text: `Live Context (${turns.length}/16)` }),
+          turns.length > 0 ? el("button", {
+            class: `btn-danger btn-sm ${clearArmed ? "armed" : ""}`,
+            type: "button",
+            text: clearArmed ? "Confirm Clear" : "Clear",
+            onclick: () => withConfirm(clearArmKey, async () => {
+              try {
+                const res = await api(`/app/api/chats${phoneQuery()}`, { method: "DELETE", body: { target: "history" } });
+                state.chats.chat_history = res.chat_history || [];
+                showToast("Live chat buffer cleared");
+                render();
+              } catch (err) {
+                showToast(err.message);
+              }
+            })
+          }) : null
+        ]),
+        turns.length === 0
+          ? el("div", { class: "muted", text: "No active AI turns in buffer." })
+          : el("div", { class: "chat-stack" }, turns.map((t) => {
+              const role = t.role === "user" ? "user" : "model";
+              const text = (t.parts || []).map(p => p.text || "").join("\n");
+              return el("div", { class: `chat-bubble ${role}`, dir: "auto", text });
+            }))
+      ]));
+
+      const saved = state.chats.saved_chats || [];
+      const savedCard = el("div", { class: "card" }, [
+        el("h2", { class: "card-title", text: `Archived Sessions (${saved.length}/20)` })
+      ]);
+      if (saved.length === 0) {
+        savedCard.appendChild(el("div", { class: "muted", text: "No bookmarked sessions." }));
+      } else {
+        saved.forEach((sc, idx) => {
+          const armKey = `saved:${sc.id || idx}`;
+          const isArmed = state.armedKey === armKey;
+          const details = el("details", {}, [
+            el("summary", { style: "cursor:pointer; font-size:12.5px; color:var(--cyan); font-weight:700;", text: `Inspect ${(sc.turns || []).length} turns` }),
+            el("div", { class: "chat-stack", style: "margin-top:8px;" }, (sc.turns || []).map((t) =>
+              el("div", {
+                class: `chat-bubble ${t.role === "user" ? "user" : "model"}`,
+                dir: "auto",
+                text: (t.parts || []).map(p => p.text || "").join("\n")
+              })
+            ))
+          ]);
+          savedCard.appendChild(el("div", { class: "item-card" }, [
+            el("div", { class: "row-between" }, [
+              el("div", { dir: "auto", style: "font-weight:700; font-size:14px;", text: sc.title || "Saved Chat" }),
+              el("button", {
+                class: `btn-danger btn-sm ${isArmed ? "armed" : ""}`,
+                type: "button",
+                text: isArmed ? "Confirm" : "Delete",
+                onclick: () => withConfirm(armKey, async () => {
+                  try {
+                    const res = await api(`/app/api/chats${phoneQuery()}`, {
+                      method: "DELETE",
+                      body: { target: "saved", id: sc.id, index: idx }
+                    });
+                    state.chats.saved_chats = res.saved_chats || [];
+                    showToast("Session removed");
+                    render();
+                  } catch (err) {
+                    showToast(err.message);
+                  }
+                })
+              })
+            ]),
+            el("div", { class: "muted mono", style: "font-size:11px;", text: fmtTime(sc.saved_at) }),
+            details
+          ]));
+        });
+      }
+      root.appendChild(savedCard);
+    }
+  }
+
+  function renderMusicTab(root) {
+    const fileLabel = el("div", { style: "font-size:13px; font-weight:600;", text: "Tap to select audio file (MP3, WAV, M4A...)" });
+    const fileInput = el("input", { type: "file", accept: "audio/*" });
+    const nameInput = el("input", { type: "text", placeholder: "track_name.mp3", autocomplete: "off" });
+    const normCheck = el("input", { type: "checkbox", checked: true });
+    const uploadBtn = el("button", { class: "btn-primary", type: "submit", text: "Transmit & Store", disabled: state.uploadBusy });
+
+    fileInput.addEventListener("change", () => {
+      const f = fileInput.files?.[0];
+      if (f) {
+        fileLabel.textContent = `${f.name} (${fmtBytes(f.size)})`;
+        nameInput.value = sanitizeFilenamePreview(f.name);
+      }
+    });
+
+    const uploadCard = el("form", { class: "card hud-corners" }, [
+      el("div", { class: "card-header" }, [
+        el("div", {}, [
+          el("div", { class: "hud-kicker", text: "Audio Uplink" }),
+          el("h2", { class: "card-title", text: "GridFS Track Upload" })
+        ]),
+        el("span", { class: "pill info", text: "MAX 25 MB" })
+      ]),
+      el("label", { class: "file-drop" }, [
+        svgEl('<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#22d3ee" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>'),
+        el("div", { style: "flex:1; min-width:0;" }, [
+          fileLabel,
+          el("div", { class: "muted", style: "font-size:11.5px;", text: "Auto-transcodes to telephony-ready MP3" })
+        ]),
+        fileInput
+      ]),
+      el("div", {}, [
+        el("label", { class: "muted", style: "display:block; margin-bottom:4px; text-transform:uppercase; font-size:11px; letter-spacing:0.08em;", text: "Target Filename" }),
+        nameInput
+      ]),
+      el("label", { class: "check-row" }, [
+        normCheck,
+        el("span", { text: "FFmpeg Normalize (Mono · 22kHz · 64kbps)" })
+      ]),
+      state.uploadBusy ? el("div", {}, [
+        el("div", { class: "progress-track", style: "margin-bottom:6px;" }, el("div", {
+          class: "progress-fill",
+          style: `width:${state.uploadProgress}%`
+        })),
+        el("div", { class: "muted mono", text: state.uploadStatusMsg || `UPLINK ${state.uploadProgress}%...` })
+      ]) : null,
+      uploadBtn
+    ]);
+
+    uploadCard.addEventListener("submit", (e) => {
+      e.preventDefault();
+      if (state.uploadBusy) return;
+      const file = fileInput.files?.[0];
+      if (!file) return showToast("Choose an audio file first");
+      if (file.size > 25 * 1024 * 1024) return showToast("File exceeds 25 MB limit");
+      const targetName = sanitizeFilenamePreview(nameInput.value || file.name);
+      if (!targetName) return showToast("Enter a valid track filename");
+
+      state.uploadBusy = true;
+      state.uploadProgress = 0;
+      state.uploadStatusMsg = "Transmitting audio...";
+      render();
+
+      const xhr = new XMLHttpRequest();
+      const normalizeFlag = normCheck.checked ? "1" : "0";
+      xhr.open("POST", `/app/api/upload?name=${encodeURIComponent(targetName)}&normalize=${normalizeFlag}`);
+      xhr.withCredentials = true;
+      xhr.setRequestHeader("Content-Type", "application/octet-stream");
+
+      xhr.upload.onprogress = (ev) => {
+        if (ev.lengthComputable) {
+          state.uploadProgress = Math.round((ev.loaded / ev.total) * 100);
+          state.uploadStatusMsg = state.uploadProgress >= 100 && normCheck.checked
+            ? "Encoding via FFmpeg & storing..."
+            : `Transmitting ${state.uploadProgress}%...`;
+          const fill = uploadCard.querySelector(".progress-fill");
+          const msg = uploadCard.querySelector(".muted.mono");
+          if (fill) fill.style.width = `${state.uploadProgress}%`;
+          if (msg) msg.textContent = state.uploadStatusMsg;
+        }
+      };
+
+      xhr.onload = async () => {
+        state.uploadBusy = false;
+        if (xhr.status === 401) {
+          showLoggedOut();
+          return;
+        }
+        let body = {};
+        try { body = JSON.parse(xhr.responseText); } catch {}
+        if (xhr.status >= 200 && xhr.status < 300) {
+          showToast(`Stored ${body.filename} (${fmtBytes(body.bytes)})`);
+          await loadTabData("music");
+        } else {
+          showToast(body.error || `Upload failed (${xhr.status})`);
+          render();
+        }
+      };
+      xhr.onerror = () => {
+        state.uploadBusy = false;
+        showToast("Network error during upload");
+        render();
+      };
+      xhr.send(file);
+    });
+    root.appendChild(uploadCard);
+
+    const filterInput = el("input", {
+      type: "search",
+      placeholder: "Filter indexed tracks...",
+      value: state.trackFilter
+    });
+    filterInput.addEventListener("input", (e) => {
+      state.trackFilter = e.target.value;
+      renderTracksListOnly();
+    });
+
+    const tracksCard = el("div", { class: "card" }, [
+      el("div", { class: "card-header" }, [
+        el("h2", { class: "card-title", text: `Audio Vault (${state.tracks.length})` }),
+        el("span", { class: `pill ${state.tracksMongoConnected ? "ok" : "warn"}`, text: state.tracksMongoConnected ? "GridFS" : "Local Cache" })
+      ]),
+      filterInput,
+      el("div", { class: "muted", style: "font-size:11.5px;", text: "Zero preload. Previews hard-capped at 512 KB." }),
+      el("div", { id: "tracksListContainer", style: "display:flex; flex-direction:column; gap:8px;" })
+    ]);
+    root.appendChild(tracksCard);
+    renderTracksListOnly();
+  }
+
+  function renderTracksListOnly() {
+    const box = $("tracksListContainer");
+    if (!box) return;
+    box.innerHTML = "";
+    const q = state.trackFilter.trim().toLowerCase();
+    const filtered = q
+      ? state.tracks.filter(t => String(t.filename || "").toLowerCase().includes(q))
+      : state.tracks;
+
+    if (filtered.length === 0) {
+      box.appendChild(el("div", { class: "muted", text: q ? "No matching tracks." : "No tracks uploaded yet." }));
+      return;
+    }
+
+    for (const tr of filtered) {
+      const fn = tr.filename;
+      const isPreviewing = state.activePreviewFile === fn;
+      const armKey = `track:${tr.id || fn}`;
+      const isArmed = state.armedKey === armKey;
+
+      const rowCard = el("div", { class: "item-card" }, [
+        el("div", { class: "row-between wrap" }, [
+          el("div", { class: "row", style: "min-width:0; flex:1;" }, [
+            isPreviewing ? el("span", { class: "eq", "aria-hidden": "true" }, [el("i"), el("i"), el("i"), el("i")]) : null,
+            el("div", { class: "mono", style: "font-size:13px; font-weight:700; word-break:break-all;", text: fn })
+          ]),
+          el("span", { class: "pill info", text: fmtBytes(tr.length) })
+        ]),
+        tr.uploadDate ? el("div", { class: "muted mono", style: "font-size:11px;", text: fmtTime(tr.uploadDate) }) : null,
+        el("div", { class: "row" }, [
+          el("button", {
+            class: "btn-ghost btn-sm",
+            type: "button",
+            text: isPreviewing ? "■ Stop Preview" : "▶ Preview (≤512 KB)",
+            onclick: () => {
+              if (isPreviewing) {
+                stopPreviewAudio();
+                renderTracksListOnly();
+              } else {
+                stopPreviewAudio();
+                state.activePreviewFile = fn;
+                renderTracksListOnly();
+              }
+            }
+          }),
+          el("button", {
+            class: `btn-danger btn-sm ${isArmed ? "armed" : ""}`,
+            type: "button",
+            text: isArmed ? "Confirm Delete" : "Delete",
+            onclick: () => withConfirm(armKey, async () => {
+              if (state.activePreviewFile === fn) stopPreviewAudio();
+              try {
+                const res = await api(`/app/api/tracks?id=${encodeURIComponent(tr.id || fn)}`, { method: "DELETE" });
+                state.tracks = res.tracks || [];
+                showToast(`Purged ${fn}`);
+                render();
+              } catch (err) {
+                showToast(err.message);
+              }
+            })
+          })
+        ])
+      ]);
+
+      if (isPreviewing) {
+        rowCard.appendChild(el("audio", {
+          class: "preview-audio",
+          controls: true,
+          preload: "none",
+          autoplay: true,
+          src: `/app/api/tracks/${encodeURIComponent(fn)}/preview`
+        }));
+      }
+
+      box.appendChild(rowCard);
+    }
+  }
+
+  function renderAccessTab(root) {
+    const addPhoneInput = el("input", { type: "tel", placeholder: "+9725... or 05..." });
+    const addCallerForm = el("form", { class: "card hud-corners" }, [
+      el("div", {}, [
+        el("div", { class: "hud-kicker", text: "Perimeter Control" }),
+        el("h2", { class: "card-title", text: "Caller Whitelist" })
+      ]),
+      el("div", { class: "muted", text: "Numbers authorized to dial /twiml and access /app." }),
+      el("div", { class: "row" }, [
+        addPhoneInput,
+        el("button", { class: "btn-primary", type: "submit", text: "Authorize", style: "flex-shrink:0;" })
+      ])
+    ]);
+    addCallerForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const phone = addPhoneInput.value.trim();
+      if (!phone) return;
+      try {
+        const res = await api("/app/api/callers", { method: "POST", body: { phone } });
+        state.callers = res.callers || [];
+        addPhoneInput.value = "";
+        renderPhoneSwitcher();
+        showToast(res.added ? `Authorized ${res.phone}` : `${res.phone} already listed`);
+        render();
+      } catch (err) {
+        showToast(err.message);
+      }
+    });
+    root.appendChild(addCallerForm);
+
+    const listCard = el("div", { class: "card" }, [
+      el("h2", { class: "card-title", text: `Verified Callers (${state.callers.length})` })
+    ]);
+    for (const c of state.callers) {
+      const isSelf = c === state.me?.phone;
+      const isLast = state.callers.length <= 1;
+      const armKey = `caller:${c}`;
+      const isArmed = state.armedKey === armKey;
+
+      listCard.appendChild(el("div", { class: "item-card row-between" }, [
+        el("div", { class: "row wrap" }, [
+          el("span", { class: "mono", style: "font-weight:700;", text: c }),
+          isSelf ? el("span", { class: "pill info", text: "Active Session" }) : null
+        ]),
+        el("button", {
+          class: `btn-danger btn-sm ${isArmed ? "armed" : ""}`,
+          type: "button",
+          disabled: isSelf || isLast,
+          title: isSelf ? "Cannot remove current active session phone" : (isLast ? "At least 1 caller required" : "Revoke caller"),
+          text: isArmed ? "Confirm" : "Revoke",
+          onclick: () => withConfirm(armKey, async () => {
+            try {
+              const res = await api(`/app/api/callers?phone=${encodeURIComponent(c)}`, { method: "DELETE" });
+              state.callers = res.callers || [];
+              if (!state.callers.includes(state.selectedPhone)) state.selectedPhone = state.me.phone;
+              renderPhoneSwitcher();
+              showToast(`Revoked ${c}`);
+              render();
+            } catch (err) {
+              showToast(err.message);
+            }
+          })
+        })
+      ]));
+    }
+    root.appendChild(listCard);
+
+    // Admin Code / PIN Rotation
+    const pin1 = el("input", { type: "password", maxlength: "32", placeholder: "New Admin Code (4–32 chars)" });
+    const pin2 = el("input", { type: "password", maxlength: "32", placeholder: "Confirm Admin Code" });
+    const toggleBtn = el("button", {
+      class: "btn-ghost btn-icon",
+      type: "button",
+      "aria-label": "Toggle admin code visibility",
+      onclick: () => {
+        const nextType = pin1.type === "password" ? "text" : "password";
+        pin1.type = nextType;
+        pin2.type = nextType;
+      }
+    }, svgEl('<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/></svg>'));
+
+    const pinForm = el("form", { class: "card" }, [
+      el("div", {}, [
+        el("div", { class: "hud-kicker", text: "Key Rotation" }),
+        el("h2", { class: "card-title", text: "Admin Access Code" })
+      ]),
+      el("div", { class: "muted", text: `Saves scrypt-hashed code in MongoDB for ${state.me?.phone || "current user"}.` }),
+      el("div", { class: "row" }, [pin1, toggleBtn]),
+      pin2,
+      el("button", { class: "btn-primary", type: "submit", text: "Rotate Access Code" })
+    ]);
+    pinForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const p1 = pin1.value.trim();
+      const p2 = pin2.value.trim();
+      if (!/^[A-Za-z0-9!@#$%^&*._-]{4,32}$/.test(p1)) return showToast("Code must be 4 to 32 valid characters");
+      if (p1 !== p2) return showToast("Confirmation code does not match");
+      try {
+        await api("/app/api/pin", { method: "PUT", body: { pin: p1 } });
+        pin1.value = "";
+        pin2.value = "";
+        showToast("Access code rotated securely");
+      } catch (err) {
+        showToast(err.message);
+      }
+    });
+    root.appendChild(pinForm);
+  }
+
+  function render() {
+    if (!state.me) return;
+    const root = $("appMain");
+    root.innerHTML = "";
+    document.querySelectorAll(".nav-btn").forEach((b) => {
+      b.classList.toggle("active", b.dataset.tab === state.tab);
+    });
+
+    if (state.tab === "home") renderHomeTab(root);
+    else if (state.tab === "notes") renderNotesTab(root);
+    else if (state.tab === "music") renderMusicTab(root);
+    else if (state.tab === "access") renderAccessTab(root);
+  }
+
+  $("toggleLoginVis").addEventListener("click", () => {
+    const inp = $("loginPin");
+    inp.type = inp.type === "password" ? "text" : "password";
+  });
+
+  $("loginForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const btn = $("loginSubmit");
+    const errBox = $("loginError");
+    errBox.classList.add("hidden");
+    btn.disabled = true;
+    try {
+      await api("/app/login", {
+        method: "POST",
+        body: {
+          phone: $("loginPhone").value.trim(),
+          pin: $("loginPin").value.trim()
+        }
+      });
+      $("loginPin").value = "";
+      await bootstrapSession();
+    } catch (err) {
+      errBox.textContent = err.message;
+      errBox.classList.remove("hidden");
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  document.querySelectorAll(".nav-btn").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const nextTab = btn.dataset.tab;
+      if (nextTab !== "music") stopPreviewAudio();
+      state.tab = nextTab;
+      state.armedKey = null;
+      state.editingNoteIndex = null;
+      render();
+      try {
+        await loadTabData(nextTab);
+      } catch (err) {
+        if (state.me) showToast(err.message);
+      }
+    });
+  });
+
+  $("refreshBtn").addEventListener("click", async () => {
+    try {
+      await loadTabData(state.tab);
+      showToast("Telemetry synced");
+    } catch (err) {
+      if (state.me) showToast(err.message);
+    }
+  });
+
+  $("activePhoneSelect").addEventListener("change", async (e) => {
+    state.selectedPhone = e.target.value;
+    state.editingNoteIndex = null;
+    try {
+      await loadTabData(state.tab);
+    } catch (err) {
+      showToast(err.message);
+    }
+  });
+
+  bootstrapSession();
+})();
+</script>
+</body>
+</html>

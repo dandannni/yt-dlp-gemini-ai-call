@@ -1,14 +1,21 @@
 import fs from "fs";
 import path from "path";
-import { MongoClient, GridFSBucket } from "mongodb";
-import { CONFIG } from "./config.js";
+import { MongoClient, GridFSBucket, ObjectId } from "mongodb";
+import { CONFIG, normalizePhone } from "./config.js";
 
-const LOCAL_DB_FILE = "bot_database.json";
+const LOCAL_DB_FILE = process.env.LOCAL_DB_FILE || "bot_database.json";
 let mongoClient = null;
 let dbInstance = null;
 let usersCollection = null;
+let systemConfigCollection = null;
 let gridFSBucket = null;
 let isMongoConnected = false;
+
+let cachedVerifiedCallers = Array.from(
+    new Set((CONFIG.VERIFIED_CALLERS || []).map(normalizePhone).filter(Boolean))
+);
+let cachedAppSettings = { whatsNewEnabled: true };
+let cachedAdminAuth = { pins: {} };
 
 // Default template for a new user
 export function getDefaultUserData(phone) {
@@ -44,14 +51,17 @@ export function getDefaultUserData(phone) {
 }
 
 // In-Memory cache with local JSON fallback
-let localCache = { users: {} };
+let localCache = { users: {}, system_config: {} };
 
 function loadLocalDB() {
     try {
         if (fs.existsSync(LOCAL_DB_FILE)) {
             const data = JSON.parse(fs.readFileSync(LOCAL_DB_FILE, "utf-8"));
-            if (data && data.users) {
-                localCache = data;
+            if (data && typeof data === "object") {
+                localCache = {
+                    users: data.users && typeof data.users === "object" ? data.users : {},
+                    system_config: data.system_config && typeof data.system_config === "object" ? data.system_config : {}
+                };
             }
         }
     } catch (e) {
@@ -67,11 +77,159 @@ function saveLocalDB() {
     }
 }
 
+export function getDatabaseStatus() {
+    return { mongoConnected: isMongoConnected };
+}
+
+async function getSystemConfig(id, fallbackDoc = null) {
+    if (isMongoConnected && systemConfigCollection) {
+        try {
+            const doc = await systemConfigCollection.findOne({ _id: id });
+            if (doc) {
+                localCache.system_config[id] = doc;
+                return doc;
+            }
+        } catch (e) {
+            console.error(`Mongo getSystemConfig(${id}) error:`, e.message);
+        }
+    }
+    return localCache.system_config[id] || fallbackDoc;
+}
+
+async function setSystemConfig(id, fields) {
+    const doc = { _id: id, ...fields, updatedAt: new Date() };
+    localCache.system_config[id] = doc;
+    saveLocalDB();
+
+    if (isMongoConnected && systemConfigCollection) {
+        try {
+            const { _id, ...rest } = doc;
+            await systemConfigCollection.updateOne(
+                { _id: id },
+                { $set: rest },
+                { upsert: true }
+            );
+        } catch (e) {
+            console.error(`Mongo setSystemConfig(${id}) error:`, e.message);
+        }
+    }
+    return doc;
+}
+
+function sanitizeCallerList(list) {
+    return Array.from(new Set((Array.isArray(list) ? list : []).map(normalizePhone).filter(Boolean)));
+}
+
+export async function loadVerifiedCallers() {
+    const fallbackCallers = sanitizeCallerList(CONFIG.VERIFIED_CALLERS);
+    const doc = await getSystemConfig("whitelist", null);
+    if (doc && Array.isArray(doc.callers)) {
+        cachedVerifiedCallers = sanitizeCallerList(doc.callers);
+        return getVerifiedCallers();
+    }
+
+    cachedVerifiedCallers = fallbackCallers;
+    localCache.system_config.whitelist = { _id: "whitelist", callers: [...fallbackCallers] };
+    if (isMongoConnected && systemConfigCollection) {
+        await setSystemConfig("whitelist", { callers: [...fallbackCallers] });
+    }
+    return getVerifiedCallers();
+}
+
+export function getVerifiedCallers() {
+    return [...cachedVerifiedCallers];
+}
+
+export function isCallerVerified(phone) {
+    const norm = normalizePhone(phone);
+    if (!norm) return false;
+    return cachedVerifiedCallers.includes(norm);
+}
+
+export async function addVerifiedCaller(phone) {
+    const norm = normalizePhone(phone);
+    if (!norm) throw new Error("Invalid phone number format. Use E.164 (e.g. +972548498889) or 05...");
+    const latest = await getSystemConfig("whitelist", null);
+    const current = latest && Array.isArray(latest.callers)
+        ? sanitizeCallerList(latest.callers)
+        : [...cachedVerifiedCallers];
+
+    const alreadyExists = current.includes(norm);
+    const updated = alreadyExists ? current : [...current, norm];
+    cachedVerifiedCallers = updated;
+    if (!alreadyExists || !latest) {
+        await setSystemConfig("whitelist", { callers: updated });
+    }
+    return { added: !alreadyExists, phone: norm, callers: [...updated] };
+}
+
+export async function removeVerifiedCaller(phone) {
+    const norm = normalizePhone(phone);
+    if (!norm) throw new Error("Invalid phone number format");
+    const latest = await getSystemConfig("whitelist", null);
+    const current = latest && Array.isArray(latest.callers)
+        ? sanitizeCallerList(latest.callers)
+        : [...cachedVerifiedCallers];
+
+    if (!current.includes(norm)) {
+        return { removed: false, phone: norm, callers: [...current] };
+    }
+    if (current.length <= 1) {
+        throw new Error("Cannot remove the last remaining verified caller");
+    }
+    const updated = current.filter(c => c !== norm);
+    cachedVerifiedCallers = updated;
+    await setSystemConfig("whitelist", { callers: updated });
+    return { removed: true, phone: norm, callers: [...updated] };
+}
+
+export function isWhatsNewEnabled() {
+    return cachedAppSettings.whatsNewEnabled !== false;
+}
+
+export function getAppSettings() {
+    return { ...cachedAppSettings };
+}
+
+export async function setWhatsNewEnabled(enabled) {
+    const flag = Boolean(enabled);
+    cachedAppSettings = { ...cachedAppSettings, whatsNewEnabled: flag };
+    await setSystemConfig("app_settings", { whatsNewEnabled: flag });
+    return getAppSettings();
+}
+
+export async function getAdminAuthConfig() {
+    const doc = await getSystemConfig("admin_auth", cachedAdminAuth);
+    const pins = doc && doc.pins && typeof doc.pins === "object" ? { ...doc.pins } : {};
+    cachedAdminAuth = { pins };
+    return cachedAdminAuth;
+}
+
+export async function setUserPinHash(phone, pinRecord) {
+    const norm = normalizePhone(phone);
+    if (!norm) throw new Error("Invalid phone number");
+    const current = await getAdminAuthConfig();
+    const updatedPins = { ...(current.pins || {}), [norm]: pinRecord };
+    cachedAdminAuth = { pins: updatedPins };
+    await setSystemConfig("admin_auth", { pins: updatedPins });
+    return cachedAdminAuth;
+}
+
+async function loadSystemConfigs() {
+    await loadVerifiedCallers();
+    const appDoc = await getSystemConfig("app_settings", null);
+    if (appDoc && typeof appDoc.whatsNewEnabled === "boolean") {
+        cachedAppSettings = { whatsNewEnabled: appDoc.whatsNewEnabled };
+    }
+    await getAdminAuthConfig();
+}
+
 // Initialize database
 export async function initDB() {
     loadLocalDB();
     if (!CONFIG.MONGODB_URI) {
         console.log("ℹ️ No MONGODB_URI provided. Using local JSON store.");
+        await loadSystemConfigs();
         return;
     }
 
@@ -84,6 +242,7 @@ export async function initDB() {
         await mongoClient.connect();
         dbInstance = mongoClient.db("VoiceOS");
         usersCollection = dbInstance.collection("users");
+        systemConfigCollection = dbInstance.collection("system_config");
         await usersCollection.createIndex({ phone: 1 }, { unique: true });
         gridFSBucket = new GridFSBucket(dbInstance, { bucketName: "tracks" });
         isMongoConnected = true;
@@ -92,6 +251,7 @@ export async function initDB() {
         console.warn("⚠️ MongoDB Atlas connection failed (" + err.message + "). Fallback to local JSON storage active.");
         isMongoConnected = false;
     }
+    await loadSystemConfigs();
 }
 
 function ensureUserSettingsDefaults(doc) {
@@ -282,6 +442,27 @@ export async function deleteSavedChat(phone, index) {
     });
 }
 
+export async function deleteSavedChatByIdOrIndex(phone, idOrIndex) {
+    let deleted = false;
+    const user = await updateUser(phone, (u) => {
+        if (!Array.isArray(u.saved_chats)) return;
+        let idx = -1;
+        if (idOrIndex !== undefined && idOrIndex !== null && String(idOrIndex).trim() !== "") {
+            const idStr = String(idOrIndex).trim();
+            idx = u.saved_chats.findIndex(c => String(c.id) === idStr);
+            if (idx === -1 && /^\d+$/.test(idStr)) {
+                const parsed = parseInt(idStr, 10);
+                if (parsed >= 0 && parsed < u.saved_chats.length) idx = parsed;
+            }
+        }
+        if (idx >= 0 && idx < u.saved_chats.length) {
+            u.saved_chats.splice(idx, 1);
+            deleted = true;
+        }
+    });
+    return { deleted, saved_chats: user.saved_chats || [] };
+}
+
 // User Settings
 export async function updateUserSettings(phone, partialSettings) {
     return updateUser(phone, (u) => {
@@ -403,6 +584,51 @@ export async function deleteVoiceNote(phone, index) {
     });
 }
 
+function resolveNoteIndex(notes, index, expectedCreatedAt = null) {
+    if (!Array.isArray(notes)) return -1;
+    if (expectedCreatedAt !== null && expectedCreatedAt !== undefined && expectedCreatedAt !== "") {
+        const ts = Number(expectedCreatedAt);
+        if (!Number.isNaN(ts)) {
+            const byTime = notes.findIndex(n => n.createdAt === ts);
+            if (byTime !== -1) return byTime;
+        }
+    }
+    const idx = Number(index);
+    return Number.isInteger(idx) && idx >= 0 && idx < notes.length ? idx : -1;
+}
+
+export async function editVoiceNote(phone, index, newText, expectedCreatedAt = null) {
+    const clean = (newText || "").trim();
+    if (!phone || !clean) return { updated: false, voice_notes: [] };
+    let updated = false;
+    const user = await updateUser(phone, (u) => {
+        if (!Array.isArray(u.voice_notes)) return;
+        const idx = resolveNoteIndex(u.voice_notes, index, expectedCreatedAt);
+        if (idx !== -1) {
+            u.voice_notes[idx] = {
+                ...u.voice_notes[idx],
+                text: clean,
+                updatedAt: Date.now()
+            };
+            updated = true;
+        }
+    });
+    return { updated, voice_notes: user.voice_notes || [] };
+}
+
+export async function deleteVoiceNoteMatching(phone, index, expectedCreatedAt = null) {
+    let deleted = false;
+    const user = await updateUser(phone, (u) => {
+        if (!Array.isArray(u.voice_notes)) return;
+        const idx = resolveNoteIndex(u.voice_notes, index, expectedCreatedAt);
+        if (idx !== -1) {
+            u.voice_notes.splice(idx, 1);
+            deleted = true;
+        }
+    });
+    return { deleted, voice_notes: user.voice_notes || [] };
+}
+
 export async function savePodcastClip(phone, episodeTitle, offsetSeconds, transcriptSnippet = "") {
     const mins = Math.floor(Math.max(0, offsetSeconds) / 60);
     const secs = Math.floor(Math.max(0, offsetSeconds) % 60).toString().padStart(2, "0");
@@ -444,6 +670,12 @@ export async function removeYouTubeChannel(phone, index) {
 // -----------------------------------------------------------------------------
 // MongoDB Atlas GridFS Audio Storage & High-Speed Disk Caching
 // -----------------------------------------------------------------------------
+let cachedGridFsFilenames = { ts: 0, list: [] };
+
+export function invalidateGridFSCache() {
+    cachedGridFsFilenames = { ts: 0, list: [] };
+}
+
 export async function saveTrackToGridFS(filename, fileBuffer) {
     if (!isMongoConnected || !dbInstance) throw new Error("MongoDB not connected");
     if (!gridFSBucket) gridFSBucket = new GridFSBucket(dbInstance, { bucketName: "tracks" });
@@ -456,13 +688,126 @@ export async function saveTrackToGridFS(filename, fileBuffer) {
         } catch (e) {}
     }
 
-    return new Promise((resolve, reject) => {
+    const id = await new Promise((resolve, reject) => {
         const uploadStream = gridFSBucket.openUploadStream(filename);
         uploadStream.end(fileBuffer, (err) => {
             if (err) reject(err);
             else resolve(uploadStream.id);
         });
     });
+    invalidateGridFSCache();
+    return id;
+}
+
+export async function listGridFSTracks() {
+    if (isMongoConnected && dbInstance) {
+        if (!gridFSBucket) gridFSBucket = new GridFSBucket(dbInstance, { bucketName: "tracks" });
+        const docs = await gridFSBucket.find({}).sort({ uploadDate: -1 }).toArray();
+        return docs.map(d => ({
+            id: d._id.toString(),
+            filename: d.filename,
+            length: d.length || 0,
+            uploadDate: d.uploadDate ? new Date(d.uploadDate).toISOString() : null,
+            source: "gridfs"
+        }));
+    }
+
+    // Local fallback listing when MongoDB is disconnected
+    if (!fs.existsSync(CONFIG.DOWNLOAD_DIR)) return [];
+    const entries = fs.readdirSync(CONFIG.DOWNLOAD_DIR, { withFileTypes: true });
+    return entries
+        .filter(e => e.isFile() && e.name.endsWith(".mp3")
+            && !e.name.startsWith("prompt_")
+            && !e.name.startsWith("tts_")
+            && !e.name.startsWith("podcast_")
+            && !e.name.startsWith("upload_"))
+        .map(e => {
+            const stat = fs.statSync(path.resolve(CONFIG.DOWNLOAD_DIR, e.name));
+            return {
+                id: e.name,
+                filename: e.name,
+                length: stat.size,
+                uploadDate: stat.mtime.toISOString(),
+                source: "local"
+            };
+        })
+        .sort((a, b) => new Date(b.uploadDate) - new Date(a.uploadDate));
+}
+
+export async function deleteTrackFromGridFS(idOrFilename) {
+    const raw = String(idOrFilename || "").trim();
+    if (!raw) throw new Error("Missing track id or filename");
+
+    const deletedFilenames = new Set();
+    let deletedCount = 0;
+
+    if (isMongoConnected && dbInstance) {
+        if (!gridFSBucket) gridFSBucket = new GridFSBucket(dbInstance, { bucketName: "tracks" });
+        const isObjId = /^[a-f\d]{24}$/i.test(raw) && ObjectId.isValid(raw);
+        const query = isObjId ? { _id: new ObjectId(raw) } : { filename: path.basename(raw) };
+        const docs = await gridFSBucket.find(query).toArray();
+        for (const doc of docs) {
+            await gridFSBucket.delete(doc._id);
+            deletedCount++;
+            if (doc.filename) deletedFilenames.add(doc.filename);
+        }
+    }
+
+    const candidateName = !/^[a-f\d]{24}$/i.test(raw) ? path.basename(raw) : null;
+    if (candidateName && candidateName.endsWith(".mp3")) {
+        deletedFilenames.add(candidateName);
+    }
+
+    for (const fn of deletedFilenames) {
+        const safeName = path.basename(fn);
+        if (!safeName || safeName.startsWith("prompt_") || safeName.startsWith("tts_") || safeName.startsWith("podcast_")) {
+            continue;
+        }
+        const diskPath = path.resolve(CONFIG.DOWNLOAD_DIR, safeName);
+        if (fs.existsSync(diskPath)) {
+            try {
+                fs.unlinkSync(diskPath);
+                if (!isMongoConnected) deletedCount++;
+            } catch (_) {}
+        }
+    }
+
+    invalidateGridFSCache();
+    return { deletedCount, deletedFilenames: Array.from(deletedFilenames) };
+}
+
+export async function getTrackPreviewSource(filename) {
+    const safeName = path.basename(String(filename || ""));
+    if (!safeName || safeName !== filename) return null;
+
+    const diskPath = path.resolve(CONFIG.DOWNLOAD_DIR, safeName);
+    if (fs.existsSync(diskPath) && fs.statSync(diskPath).size > 0) {
+        return { type: "file", path: diskPath, size: fs.statSync(diskPath).size, filename: safeName };
+    }
+
+    const publicPath = path.resolve("public/tracks", safeName);
+    if (fs.existsSync(publicPath) && fs.statSync(publicPath).size > 0) {
+        return { type: "file", path: publicPath, size: fs.statSync(publicPath).size, filename: safeName };
+    }
+
+    if (isMongoConnected && dbInstance) {
+        if (!gridFSBucket) gridFSBucket = new GridFSBucket(dbInstance, { bucketName: "tracks" });
+        const docs = await gridFSBucket.find({ filename: safeName }).limit(1).toArray();
+        if (docs.length > 0 && docs[0].length > 0) {
+            return { type: "gridfs", filename: safeName, size: docs[0].length };
+        }
+    }
+
+    return null;
+}
+
+export function openTrackPreviewStream(source, start, endInclusive) {
+    if (source.type === "file") {
+        return fs.createReadStream(source.path, { start, end: endInclusive });
+    }
+    if (!gridFSBucket) gridFSBucket = new GridFSBucket(dbInstance, { bucketName: "tracks" });
+    // GridFSBucket openDownloadStreamByName uses exclusive `end`
+    return gridFSBucket.openDownloadStreamByName(source.filename, { start, end: endInclusive + 1 });
 }
 
 export async function isTrackInGridFS(filename) {
@@ -504,8 +849,6 @@ export async function ensureTrackCachedOnDisk(filename) {
     console.log(`[DB] ⚡ Track cached to disk: ${diskPath} (${fs.statSync(diskPath).size} bytes)`);
     return diskPath;
 }
-
-let cachedGridFsFilenames = { ts: 0, list: [] };
 
 /**
  * Matches a spoken music query against our pre-uploaded MongoDB GridFS tracks

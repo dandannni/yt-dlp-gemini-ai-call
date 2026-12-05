@@ -35,8 +35,10 @@ import podcastRoutes from "./src/routes/podcastRoutes.js";
 import newsRoutes from "./src/routes/newsRoutes.js";
 import voiceCommandRoutes from "./src/routes/voiceCommandRoutes.js";
 import youtubeRoutes from "./src/routes/youtubeRoutes.js";
+import appRoutes from "./src/routes/appRoutes.js";
 
 const app = express();
+app.set("trust proxy", 1);
 app.use(express.urlencoded({ extended: false }));
 app.use(express.json());
 
@@ -52,11 +54,12 @@ app.use((req, res, next) => {
 
     const isAudioPath = req.path.startsWith("/audio") || req.path.startsWith("/tracks") || req.path === "/stream-audio" || (req.path.startsWith("/music/") && req.path.endsWith(".mp3"));
     const isHealthPath = req.path === "/health" || req.path === "/" || req.path === "/favicon.ico";
+    const isAppPath = req.path === "/app" || req.path.startsWith("/app/");
     const callSid = req.body?.CallSid || req.query?.callSid || null;
     if (isAudioPath) {
         metrics.totalAudioRequests++;
         console.log(`[HTTP] 🎵 ${req.method} ${req.path} | Call: ${callSid || "none"} | Range: ${req.headers.range || "full"}`);
-    } else if (!isHealthPath) {
+    } else if (!isHealthPath && !isAppPath) {
         metrics.totalWebhookRequests++;
         const caller = req.body?.From || req.query?.From || "web";
         const digits = req.body?.Digits !== undefined ? `[DTMF: "${req.body.Digits}"]` : "";
@@ -77,18 +80,18 @@ app.use((req, res, next) => {
             const loc = res.getHeader("content-length") || res.getHeader("transfer-encoding") || "-";
             console.log(`[HTTP] ✅ ${req.method} ${req.path} -> ${res.statusCode} in ${ms}ms (size/enc=${loc})`);
         }
-        if (!isAudioPath && !isHealthPath && ms > 6000) {
+        if (!isAudioPath && !isHealthPath && !isAppPath && ms > 6000) {
             recordFailure("SLOW_WEBHOOK", `Webhook took ${ms}ms (Twilio limit is 15000ms)`, { callSid, path: req.originalUrl, status: res.statusCode });
         }
         if (res.statusCode >= 500) {
             recordFailure("HTTP_5XX", `Server returned HTTP ${res.statusCode} after ${ms}ms`, { callSid, path: req.originalUrl, status: res.statusCode });
-        } else if (res.statusCode >= 400 && req.path !== "/favicon.ico") {
+        } else if (res.statusCode >= 400 && req.path !== "/favicon.ico" && !isAppPath) {
             recordFailure("HTTP_4XX", `Returned HTTP ${res.statusCode} after ${ms}ms`, { callSid, path: req.originalUrl, status: res.statusCode });
         }
     });
 
     res.on("close", () => {
-        if (!res.writableEnded && !isHealthPath) {
+        if (!res.writableEnded && !isHealthPath && !isAppPath) {
             const ms = Date.now() - reqStart;
             console.warn(`[HTTP] ⚠️ CLIENT_ABORT on ${req.method} ${req.path} after ${ms}ms (Call: ${callSid || "none"})`);
             if (isAudioPath || ms > 2000) {
@@ -261,6 +264,7 @@ app.use("/podcasts", podcastRoutes);      // /podcasts/menu, /podcasts/browse...
 app.use("/youtube", youtubeRoutes);        // /youtube/menu, /youtube/browse...
 app.use("/news", newsRoutes);              // /news/menu, /news/read, /news/action...
 app.use("/voice-command", voiceCommandRoutes); // #, universal voice command shortcut & notes
+app.use("/app", appRoutes);                // Mobile Web Dashboard (/app, /app/login, /app/api/*)
 
 // Twilio Call Status Callback (saves podcast progress automatically if caller hangs up mid-episode)
 app.all("/call-status", async (req, res) => {
@@ -278,6 +282,10 @@ app.all("/interrupt-router", (req, res) => {
 
 // Global Safety Error Handler: Logs failure & prevents HTTP 500 so Twilio never fails over to backup URL!
 app.use((err, req, res, next) => {
+    if (err?.type === "entity.too.large" || err?.status === 413) {
+        if (res.headersSent) return next(err);
+        return res.status(413).json({ error: "Payload too large" });
+    }
     const callSid = req.body?.CallSid || req.query?.callSid || null;
     recordFailure("EXPRESS_CRASH", err?.message || "Unhandled error", {
         callSid,
