@@ -814,8 +814,8 @@ router.all("/models-menu", async (req, res) => {
     console.log(`[Settings] 🤖 [Call: ${req.body.CallSid}] Opening Model Menu (Current: ${currentModel})`);
 
     const prompt = isEn
-        ? `AI Model Menu. Current model is ${currentModel}. Press 1 for Gemini 2.5 Flash, 2 for Gemini 2.5 Pro, 3 for Gemini 2.0 Flash, Star to return.`
-        : `תפריט מודלים. המודל הנוכחי הוא ${currentModel}. לחץ 1 לג'מיני 2.5 פלאש, 2 לג'מיני 2.5 פרו, 3 לג'מיני 2.0 פלאש, כוכבית לחזרה.`;
+        ? `AI Model Menu. Current model is ${currentModel}. Press 1 for Gemini 2.5 Flash, 2 for Gemini 2.5 Flash Lite, 3 for Gemini Flash Latest, Star to return.`
+        : `תפריט מודלים. המודל הנוכחי הוא ${currentModel}. לחץ 1 לג'מיני 2.5 פלאש, 2 לג'מיני 2.5 פלאש לייט, 3 לג'מיני פלאש עדכני, כוכבית לחזרה.`;
 
     await gatherPlayOrSay(
         r,
@@ -854,8 +854,8 @@ router.all("/models-action", async (req, res) => {
 
     const modelMap = {
         "1": "gemini-2.5-flash",
-        "2": "gemini-2.5-pro",
-        "3": "gemini-2.0-flash"
+        "2": "gemini-2.5-flash-lite",
+        "3": "gemini-flash-latest"
     };
 
     const selectedModel = modelMap[key];

@@ -1280,9 +1280,9 @@ audio.preview-audio {
     const cfg = ch.settings || {};
     const turns = ch.chat_history || [];
     const models = ch.availableModels?.length ? ch.availableModels : [
-      { id: "gemini-2.5-flash", name: "2.5 Flash" },
-      { id: "gemini-2.5-pro", name: "2.5 Pro" },
-      { id: "gemini-2.0-flash", name: "2.0 Flash" }
+      { id: "gemini-2.5-flash", name: "Gemini 2.5 Flash" },
+      { id: "gemini-2.5-flash-lite", name: "Gemini 2.5 Flash-Lite" },
+      { id: "gemini-flash-latest", name: "Gemini Flash (Latest)" }
     ];
 
     const modelSel = el("select", { class: "compact" }, models.map(m => el("option", { value: m.id, text: m.name || m.id, selected: (cfg.model || "gemini-2.5-flash") === m.id })));

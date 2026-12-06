@@ -45,7 +45,8 @@ import { getFailureSummary, trackOutboundBytes } from "../services/logger.js";
 import {
     chatWithGemini,
     summarizeChatSoFar,
-    AVAILABLE_MODELS
+    getAvailableModels,
+    isValidModelId
 } from "../services/gemini.js";
 import {
     PODCAST_CATALOG,
@@ -478,13 +479,14 @@ router.delete("/api/notes", appMiddleware, asyncHandler(async (req, res) => {
 router.get("/api/chats", appMiddleware, asyncHandler(async (req, res) => {
     const phone = resolveTargetPhone(req);
     const user = await getUser(phone);
+    const availableModels = await getAvailableModels();
     res.json({
         phone,
         chat_history: user.chat_history || [],
         saved_chats: user.saved_chats || [],
         last_conversation: buildLastConversation(user),
         settings: user.settings || {},
-        availableModels: AVAILABLE_MODELS,
+        availableModels,
         voices: VOICES,
         keysConfigured: CONFIG.GEMINI_KEYS.length,
         geminiKeySlots: getGeminiKeySlotsStatus()
@@ -494,13 +496,14 @@ router.get("/api/chats", appMiddleware, asyncHandler(async (req, res) => {
 router.get("/api/chat", appMiddleware, asyncHandler(async (req, res) => {
     const phone = resolveTargetPhone(req);
     const user = await getUser(phone);
+    const availableModels = await getAvailableModels();
     res.json({
         phone,
         chat_history: user.chat_history || [],
         saved_chats: user.saved_chats || [],
         last_conversation: buildLastConversation(user),
         settings: user.settings || {},
-        availableModels: AVAILABLE_MODELS,
+        availableModels,
         voices: VOICES,
         keysConfigured: CONFIG.GEMINI_KEYS.length,
         geminiKeySlots: getGeminiKeySlotsStatus()
@@ -584,7 +587,7 @@ router.patch("/api/settings/ai", appMiddleware, asyncHandler(async (req, res) =>
     const patch = {};
     const b = req.body || {};
     if (b.language === "en" || b.language === "he") patch.language = b.language;
-    if (b.model && AVAILABLE_MODELS.some(m => m.id === b.model)) patch.model = b.model;
+    if (b.model && isValidModelId(b.model)) patch.model = String(b.model).replace(/^models\//, "").trim();
     if (["default", "tutor", "brief"].includes(b.system_prompt_preset)) {
         patch.system_prompt_preset = b.system_prompt_preset;
     }

@@ -257,7 +257,8 @@ export async function initDB() {
 function ensureUserSettingsDefaults(doc) {
     if (!doc.settings) doc.settings = {};
     if (!doc.settings.language) doc.settings.language = "en";
-    if (!doc.settings.model || doc.settings.model.includes("1.5")) {
+    const legacyDeadModels = ["gemini-2.0-flash", "gemini-2.5-pro"];
+    if (!doc.settings.model || doc.settings.model.includes("1.5") || legacyDeadModels.includes(doc.settings.model)) {
         doc.settings.model = "gemini-2.5-flash";
     }
     if (!doc.settings.english_voice) {

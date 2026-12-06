@@ -5,6 +5,7 @@
 import { WebSocketServer, WebSocket } from "ws";
 import { CONFIG } from "../config.js";
 import { getUser } from "../db.js";
+import { discoverLiveBidiModels } from "./gemini.js";
 import { recordFailure } from "./logger.js";
 
 const LIVE_MODELS = [
@@ -137,9 +138,11 @@ export function attachMediaStreamServer(httpServer) {
         }
 
         let attemptIdx = 0;
+        const discoveredLive = await discoverLiveBidiModels().catch(() => []);
+        const modelsToTry = Array.from(new Set([...discoveredLive, ...LIVE_MODELS]));
         const combos = [];
         for (const key of CONFIG.GEMINI_KEYS) {
-            for (const model of LIVE_MODELS) {
+            for (const model of modelsToTry) {
                 combos.push({ key, model });
             }
         }

@@ -30,9 +30,16 @@ function collectGeminiKeys() {
         process.env.GEMINI_API_KEY_4,
         process.env.GEMINI_API_KEY_5,
         process.env.GEMINI_API_KEY_6,
+        process.env.GOOGLE_API_KEY,
         ...(process.env.GEMINI_API_KEYS ? process.env.GEMINI_API_KEYS.split(",") : [])
     ];
-    return Array.from(new Set(raw.map(k => (k || "").trim()).filter(Boolean)));
+    return Array.from(
+        new Set(
+            raw
+                .map(k => (k || "").trim().replace(/^["']|["']$/g, "").trim())
+                .filter(Boolean)
+        )
+    );
 }
 
 export function getGeminiKeySlotsStatus() {
