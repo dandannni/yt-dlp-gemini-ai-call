@@ -53,6 +53,11 @@ body {
   border-right: 1px solid rgba(34, 211, 238, 0.1);
   background: linear-gradient(180deg, rgba(4, 7, 14, 0.35), rgba(4, 7, 14, 0.82));
 }
+.shell.chat-mode {
+  height: 100dvh;
+  max-height: 100dvh;
+  overflow: hidden;
+}
 .shell::before {
   content: "";
   position: fixed;
@@ -211,6 +216,12 @@ main.content {
   display: flex;
   flex-direction: column;
   gap: 13px;
+}
+main.content.chat-mode {
+  padding: 8px 12px calc(72px + env(safe-area-inset-bottom));
+  gap: 8px;
+  overflow: hidden;
+  min-height: 0;
 }
 .card {
   position: relative;
@@ -453,6 +464,164 @@ main.content {
   max-height: 370px;
   overflow-y: auto;
   padding-right: 2px;
+}
+.chat-toolbar {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 6px 8px;
+  background: rgba(11, 17, 30, 0.9);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+}
+.chat-toolbar select.compact {
+  padding: 5px 8px;
+  font-size: 12px;
+  min-height: 32px;
+  border-radius: 8px;
+  width: auto;
+}
+.chat-viewport {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 6px 2px 10px;
+}
+.chat-empty {
+  margin: auto 0;
+  padding: 18px 10px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 12px;
+}
+.ai-orb {
+  width: 48px;
+  height: 48px;
+  border-radius: 16px;
+  display: grid;
+  place-items: center;
+  background: linear-gradient(135deg, rgba(34, 211, 238, 0.2), rgba(99, 102, 241, 0.25));
+  border: 1px solid var(--border-bright);
+  box-shadow: 0 0 26px rgba(34, 211, 238, 0.24);
+  color: var(--cyan);
+  font-size: 22px;
+}
+.msg-user {
+  align-self: flex-end;
+  max-width: 82%;
+  padding: 10px 14px;
+  border-radius: 18px 18px 4px 18px;
+  background: linear-gradient(135deg, rgba(99, 102, 241, 0.36), rgba(34, 211, 238, 0.22));
+  border: 1px solid rgba(129, 140, 248, 0.44);
+  font-size: 15px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: #fff;
+}
+.msg-ai {
+  align-self: flex-start;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 4px 2px;
+}
+.msg-ai-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.msg-ai-id {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--cyan);
+  letter-spacing: 0.03em;
+}
+.ai-badge {
+  width: 22px;
+  height: 22px;
+  border-radius: 7px;
+  display: grid;
+  place-items: center;
+  font-size: 12px;
+  background: linear-gradient(135deg, rgba(34, 211, 238, 0.22), rgba(99, 102, 241, 0.26));
+  border: 1px solid var(--border-bright);
+  color: var(--cyan);
+}
+.msg-ai-body {
+  font-size: 15px;
+  line-height: 1.58;
+  color: #f8fafc;
+  white-space: pre-wrap;
+  word-break: break-word;
+  padding-left: 29px;
+}
+.typing-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 0 6px 29px;
+}
+.typing-dots i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--cyan);
+  animation: dotBounce 1.1s ease-in-out infinite;
+}
+.typing-dots i:nth-child(2) { animation-delay: 0.16s; }
+.typing-dots i:nth-child(3) { animation-delay: 0.32s; }
+@keyframes dotBounce {
+  0%, 80%, 100% { opacity: 0.3; transform: translateY(0); }
+  40% { opacity: 1; transform: translateY(-4px); }
+}
+.chat-composer {
+  flex-shrink: 0;
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  padding: 6px 6px 6px 14px;
+  background: rgba(11, 18, 34, 0.96);
+  border: 1px solid var(--border-bright);
+  border-radius: 24px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+}
+.chat-composer textarea {
+  flex: 1;
+  border: none;
+  background: transparent;
+  padding: 7px 0;
+  min-height: 36px;
+  max-height: 112px;
+  resize: none;
+  line-height: 1.4;
+  font-size: 16px;
+  box-shadow: none;
+}
+.chat-composer textarea:focus {
+  border: none;
+  box-shadow: none;
+}
+.send-circle {
+  width: 38px;
+  height: 38px;
+  min-height: 38px;
+  padding: 0;
+  border-radius: 999px;
+  flex-shrink: 0;
 }
 .cite-link {
   display: inline-flex;
@@ -737,6 +906,7 @@ audio.preview-audio {
       sending: false,
       draft: "",
       errorBanner: "",
+      showOptions: false,
       lastSources: [],
       summaryText: ""
     },
@@ -922,6 +1092,8 @@ audio.preview-audio {
   function showLoggedOut(msg = "") {
     stopPreviewAudio();
     state.me = null;
+    document.querySelector(".shell")?.classList.remove("chat-mode");
+    $("appMain")?.classList.remove("chat-mode");
     $("loginView").classList.remove("hidden");
     $("appMain").classList.add("hidden");
     $("bottomNav").classList.add("hidden");
@@ -1273,7 +1445,7 @@ audio.preview-audio {
   }
 
   // ---------------------------------------------------------------------------
-  // TAB 2: CHAT (Interactive Gemini + Google Search + Model/Persona Controls)
+  // TAB 2: CHAT (Full-Height Chatbot Layout + Docked Bottom Composer)
   // ---------------------------------------------------------------------------
   function renderChatTab(root) {
     const ch = state.chat;
@@ -1285,15 +1457,17 @@ audio.preview-audio {
       { id: "gemini-flash-latest", name: "Gemini Flash (Latest)" }
     ];
 
-    const modelSel = el("select", { class: "compact" }, models.map(m => el("option", { value: m.id, text: m.name || m.id, selected: (cfg.model || "gemini-2.5-flash") === m.id })));
-    const personaSel = el("select", { class: "compact" }, [
-      el("option", { value: "default", text: "Persona: Default", selected: (cfg.system_prompt_preset || "default") === "default" }),
-      el("option", { value: "tutor", text: "Persona: Tutor", selected: cfg.system_prompt_preset === "tutor" }),
-      el("option", { value: "brief", text: "Persona: Brief", selected: cfg.system_prompt_preset === "brief" })
+    const modelSel = el("select", { class: "compact", "aria-label": "AI Model" }, models.map(m =>
+      el("option", { value: m.id, text: (m.name || m.id).replace("Gemini ", ""), selected: (cfg.model || "gemini-2.5-flash") === m.id })
+    ));
+    const personaSel = el("select", { class: "compact", "aria-label": "AI Persona" }, [
+      el("option", { value: "default", text: "Default", selected: (cfg.system_prompt_preset || "default") === "default" }),
+      el("option", { value: "tutor", text: "Tutor", selected: cfg.system_prompt_preset === "tutor" }),
+      el("option", { value: "brief", text: "Brief", selected: cfg.system_prompt_preset === "brief" })
     ]);
-    const langSel = el("select", { class: "compact", style: "width:auto; min-width:74px;" }, [
+    const langSel = el("select", { class: "compact", "aria-label": "AI Language" }, [
       el("option", { value: "en", text: "EN", selected: (cfg.language || "en") !== "he" }),
-      el("option", { value: "he", text: "עברית", selected: cfg.language === "he" })
+      el("option", { value: "he", text: "עב", selected: cfg.language === "he" })
     ]);
 
     const updateAiCfg = async (patch) => {
@@ -1310,100 +1484,101 @@ audio.preview-audio {
     personaSel.addEventListener("change", () => updateAiCfg({ system_prompt_preset: personaSel.value }));
     langSel.addEventListener("change", () => updateAiCfg({ language: langSel.value }));
 
-    root.appendChild(el("div", { class: "card hud-corners" }, [
-      el("div", { class: "card-header" }, [
-        el("div", {}, [
-          el("div", { class: "hud-kicker", text: "Gemini Neural Link" }),
-          el("h2", { class: "card-title", text: "AI Assistant (Search Grounded)" })
-        ]),
-        el("div", { class: "row" }, [
-          el("span", { class: `pill ${ch.keysConfigured > 0 ? "ok" : "warn"}`, text: `${ch.keysConfigured}/6 Keys` }),
-          el("span", { class: "pill info", text: `${turns.length}/16 Turns` })
-        ])
+    // Slim single-row chatbot top toolbar
+    root.appendChild(el("div", { class: "chat-toolbar" }, [
+      el("div", { class: "row", style: "gap:5px; flex:1; min-width:0; overflow-x:auto;" }, [
+        modelSel,
+        personaSel,
+        langSel
       ]),
-      el("div", { class: "row" }, [modelSel, personaSel, langSel]),
-      el("div", { class: "row wrap" }, [
+      el("div", { class: "row", style: "gap:4px; flex-shrink:0;" }, [
         el("button", {
-          class: "btn-ghost btn-xs",
+          class: `btn-ghost btn-xs ${ch.showOptions ? "active" : ""}`,
           type: "button",
-          disabled: turns.length === 0 || ch.sending,
-          text: "Bookmark Chat",
-          onclick: async () => {
-            try {
-              const res = await api(`/app/api/chat/save${phoneQuery()}`, { method: "POST", body: {} });
-              state.chat.saved_chats = res.saved_chats || [];
-              showToast("Conversation bookmarked");
-            } catch (err) { showToast(err.message); }
-          }
+          title: "Chat actions & details",
+          text: ch.showOptions ? "Hide" : `⋯ ${turns.length}/16`,
+          onclick: () => { state.chat.showOptions = !state.chat.showOptions; render(); }
         }),
         el("button", {
-          class: "btn-ghost btn-xs",
+          class: `btn-ghost btn-xs ${state.armedKey === "chat-new" ? "btn-danger armed" : ""}`,
           type: "button",
           disabled: turns.length === 0 || ch.sending,
-          text: "Summarize",
-          onclick: async () => {
-            try {
-              const res = await api(`/app/api/chat/summarize${phoneQuery()}`, { method: "POST" });
-              state.chat.summaryText = res.summary || "";
-              render();
-            } catch (err) { showToast(err.message); }
-          }
-        }),
-        el("button", {
-          class: `btn-danger btn-xs ${state.armedKey === "chat-new" ? "armed" : ""}`,
-          type: "button",
-          disabled: turns.length === 0 || ch.sending,
-          text: state.armedKey === "chat-new" ? "Confirm Reset" : "New Chat",
+          title: "New Chat",
+          text: state.armedKey === "chat-new" ? "Reset?" : "+ New",
           onclick: () => withConfirm("chat-new", async () => {
             try {
               await api(`/app/api/chats${phoneQuery()}`, { method: "DELETE", body: { target: "history" } });
               state.chat.chat_history = [];
               state.chat.lastSources = [];
               state.chat.summaryText = "";
-              showToast("Started fresh chat buffer");
+              state.chat.errorBanner = "";
+              showToast("Started new chat");
               render();
             } catch (err) { showToast(err.message); }
           })
         })
-      ]),
-      ch.summaryText ? el("div", { class: "item-card" }, [
-        el("div", { class: "row-between" }, [
-          el("span", { class: "pill info", text: "AI Summary" }),
-          el("button", { class: "btn-ghost btn-xs", type: "button", text: "Close", onclick: () => { state.chat.summaryText = ""; render(); } })
-        ]),
-        el("div", { dir: "auto", style: "font-size:13px;", text: ch.summaryText })
-      ]) : null
+      ])
     ]));
 
-    // Conversation Feed
-    const feedBox = el("div", { class: "card", style: "gap:10px;" }, [
-      ch.errorBanner ? el("div", { class: "alert err" }, [
+    if (ch.showOptions) {
+      root.appendChild(el("div", { class: "card", style: "padding:10px 12px; gap:8px; flex-shrink:0;" }, [
+        el("div", { class: "row-between wrap" }, [
+          el("span", { class: `pill ${ch.keysConfigured > 0 ? "ok" : "warn"}`, text: `${ch.keysConfigured}/6 Gemini Keys` }),
+          el("span", { class: "pill info", text: `${turns.length}/16 Buffer Turns` })
+        ]),
+        el("div", { class: "row wrap" }, [
+          el("button", {
+            class: "btn-ghost btn-xs",
+            type: "button",
+            disabled: turns.length === 0 || ch.sending,
+            text: "Bookmark Chat",
+            onclick: async () => {
+              try {
+                const res = await api(`/app/api/chat/save${phoneQuery()}`, { method: "POST", body: {} });
+                state.chat.saved_chats = res.saved_chats || [];
+                showToast("Conversation bookmarked");
+              } catch (err) { showToast(err.message); }
+            }
+          }),
+          el("button", {
+            class: "btn-ghost btn-xs",
+            type: "button",
+            disabled: turns.length === 0 || ch.sending,
+            text: "Summarize",
+            onclick: async () => {
+              try {
+                const res = await api(`/app/api/chat/summarize${phoneQuery()}`, { method: "POST" });
+                state.chat.summaryText = res.summary || "";
+                render();
+              } catch (err) { showToast(err.message); }
+            }
+          })
+        ])
+      ]));
+    }
+
+    // Full-height scrollable chatbot viewport
+    const viewport = el("div", { class: "chat-viewport", id: "chatFeedScroll" });
+
+    if (ch.errorBanner) {
+      viewport.appendChild(el("div", { class: "alert err" }, [
         el("div", { style: "font-weight:700;", text: "Chat Error" }),
         el("div", { style: "font-size:12px; margin-top:3px; word-break:break-word;", text: ch.errorBanner })
-      ]) : null,
-      turns.length === 0
-        ? el("div", { class: "muted", text: "No turns in active buffer. Ask anything in English or עברית — conversations sync with your phone calls." })
-        : el("div", { class: "chat-stack chat-scroll", id: "chatFeedScroll" }, turns.map((t) => {
-            const role = t.role === "user" ? "user" : "model";
-            const text = (t.parts || []).map(p => p.text || "").join("\n");
-            return el("div", { class: `chat-bubble ${role}`, dir: "auto", text });
-          })),
-      ch.lastSources?.length ? el("div", { class: "chip-row" }, [
-        el("span", { class: "muted", style: "font-size:11px; width:100%;", text: "Google Search Sources:" }),
-        ...ch.lastSources.map(s => el("a", { class: "cite-link", href: s.uri, target: "_blank", rel: "noopener noreferrer", text: s.title || s.uri }))
-      ]) : null
-    ]);
-    root.appendChild(feedBox);
+      ]));
+    }
 
-    // Chat Input Form
-    const msgInput = el("textarea", { rows: 2, dir: "auto", placeholder: "Message Voice OS AI (English or עברית)...", disabled: ch.sending });
-    msgInput.value = ch.draft || "";
-    msgInput.addEventListener("input", () => { state.chat.draft = msgInput.value; });
-    const sendBtn = el("button", { class: "btn-primary", type: "submit", disabled: ch.sending, text: ch.sending ? "Thinking..." : "Send Message" });
-    const chatForm = el("form", { class: "card" }, [msgInput, sendBtn]);
+    if (ch.summaryText) {
+      viewport.appendChild(el("div", { class: "item-card" }, [
+        el("div", { class: "row-between" }, [
+          el("span", { class: "pill info", text: "Conversation Summary" }),
+          el("button", { class: "btn-ghost btn-xs", type: "button", text: "Dismiss", onclick: () => { state.chat.summaryText = ""; render(); } })
+        ]),
+        el("div", { dir: "auto", style: "font-size:13.5px;", text: ch.summaryText })
+      ]));
+    }
 
-    const submitChat = async () => {
-      const text = msgInput.value.trim();
+    const sendMessageText = async (rawText) => {
+      const text = String(rawText || "").trim();
       if (!text || state.chat.sending) return;
       const prevHistory = [...state.chat.chat_history];
       state.chat.sending = true;
@@ -1411,7 +1586,6 @@ audio.preview-audio {
       state.chat.draft = "";
       state.chat.chat_history = [...prevHistory, { role: "user", parts: [{ text }] }];
       state.chat.lastSources = [];
-      msgInput.value = "";
       render();
       try {
         const res = await api(`/app/api/chat${phoneQuery()}`, { method: "POST", body: { message: text } });
@@ -1438,15 +1612,110 @@ audio.preview-audio {
       }
     };
 
-    chatForm.addEventListener("submit", (e) => { e.preventDefault(); submitChat(); });
+    if (turns.length === 0) {
+      const starters = [
+        "Summarize today's top tech news",
+        "תרגל איתי שיחה קצרה באנגלית",
+        "Recommend 5 energetic songs",
+        "What can Voice OS do?"
+      ];
+      viewport.appendChild(el("div", { class: "chat-empty" }, [
+        el("div", { class: "ai-orb", text: "✦" }),
+        el("div", { style: "font-size:18px; font-weight:700;", text: "How can I help today?" }),
+        el("div", { class: "muted", style: "max-width:300px;", text: "Search-grounded Gemini AI synced with your Voice OS phone calls." }),
+        el("div", { class: "chip-row", style: "justify-content:center; margin-top:4px;" }, starters.map(s =>
+          el("button", { class: "chip-btn", type: "button", dir: "auto", text: s, onclick: () => sendMessageText(s) })
+        ))
+      ]));
+    } else {
+      turns.forEach((t, idx) => {
+        const text = (t.parts || []).map(p => p.text || "").join("\n");
+        if (t.role === "user") {
+          viewport.appendChild(el("div", { class: "msg-user", dir: "auto", text }));
+        } else {
+          const isLastModel = idx === turns.length - 1;
+          viewport.appendChild(el("div", { class: "msg-ai" }, [
+            el("div", { class: "msg-ai-head" }, [
+              el("div", { class: "msg-ai-id" }, [
+                el("span", { class: "ai-badge", text: "✦" }),
+                el("span", { text: "Voice OS AI" })
+              ]),
+              el("button", {
+                class: "btn-ghost btn-xs",
+                type: "button",
+                text: "Copy",
+                onclick: async (ev) => {
+                  try {
+                    await navigator.clipboard.writeText(text);
+                    ev.currentTarget.textContent = "Copied";
+                    setTimeout(() => { if (ev.currentTarget) ev.currentTarget.textContent = "Copy"; }, 1400);
+                  } catch { showToast("Copy unavailable"); }
+                }
+              })
+            ]),
+            el("div", { class: "msg-ai-body", dir: "auto", text }),
+            (isLastModel && ch.lastSources?.length) ? el("div", { class: "chip-row", style: "padding-left:29px; margin-top:2px;" },
+              ch.lastSources.map(s => el("a", { class: "cite-link", href: s.uri, target: "_blank", rel: "noopener noreferrer", text: s.title || s.uri }))
+            ) : null
+          ]));
+        }
+      });
+
+      if (ch.sending) {
+        viewport.appendChild(el("div", { class: "msg-ai" }, [
+          el("div", { class: "msg-ai-id" }, [
+            el("span", { class: "ai-badge", text: "✦" }),
+            el("span", { text: "Thinking..." })
+          ]),
+          el("div", { class: "typing-dots" }, [el("i"), el("i"), el("i")])
+        ]));
+      }
+    }
+    root.appendChild(viewport);
+
+    // Docked modern chatbot bottom composer pill
+    const msgInput = el("textarea", { rows: 1, dir: "auto", placeholder: "Message Gemini...", disabled: ch.sending });
+    msgInput.value = ch.draft || "";
+    const autoResize = () => {
+      msgInput.style.height = "auto";
+      msgInput.style.height = `${Math.min(msgInput.scrollHeight, 112)}px`;
+    };
+    msgInput.addEventListener("input", () => {
+      state.chat.draft = msgInput.value;
+      autoResize();
+    });
+
+    const sendBtn = el("button", {
+      class: "btn-primary send-circle",
+      type: "submit",
+      disabled: ch.sending,
+      "aria-label": "Send message"
+    }, svgEl('<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>'));
+
+    const chatForm = el("form", { class: "chat-composer" }, [msgInput, sendBtn]);
+    chatForm.addEventListener("submit", (e) => {
+      e.preventDefault();
+      const val = msgInput.value;
+      msgInput.value = "";
+      autoResize();
+      sendMessageText(val);
+    });
     msgInput.addEventListener("keydown", (e) => {
       if (e.key === "Enter" && !e.shiftKey) {
         e.preventDefault();
-        submitChat();
+        const val = msgInput.value;
+        msgInput.value = "";
+        autoResize();
+        sendMessageText(val);
       }
     });
+
     root.appendChild(chatForm);
-    setTimeout(() => { const sc = $("chatFeedScroll"); if (sc) sc.scrollTop = sc.scrollHeight; }, 0);
+    setTimeout(() => {
+      autoResize();
+      const sc = $("chatFeedScroll");
+      if (sc) sc.scrollTop = sc.scrollHeight;
+    }, 0);
   }
 
   // ---------------------------------------------------------------------------
@@ -2688,7 +2957,10 @@ audio.preview-audio {
 
   function render() {
     if (!state.me) return;
+    const isChat = state.tab === "chat";
+    document.querySelector(".shell")?.classList.toggle("chat-mode", isChat);
     const root = $("appMain");
+    root.classList.toggle("chat-mode", isChat);
     root.innerHTML = "";
     document.querySelectorAll(".nav-btn").forEach((b) => {
       b.classList.toggle("active", b.dataset.tab === state.tab);
