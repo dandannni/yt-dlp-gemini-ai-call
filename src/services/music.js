@@ -92,6 +92,15 @@ function killProcessGroup(child) {
     }
 }
 
+// Last few yt-dlp stderr lines, trimmed, with cookie values and long URLs shortened
+function ytDlpTail(stderr, count = 8) {
+    const lines = (stderr || "").trim().split(/\r?\n/).filter(Boolean);
+    if (!lines.length) return "    (no output)";
+    return lines.slice(-count)
+        .map(l => "    " + l.replace(/https?:\/\/\S{60,}/g, m => m.slice(0, 60) + "...").slice(0, 220))
+        .join("\n");
+}
+
 function isFallbackClient(clientArgs = []) {
     return clientArgs.some(a => typeof a === "string" && a.includes("embedded"));
 }
@@ -255,6 +264,7 @@ function extractStreamUrl(searchQuery, clientArgs = ["--extractor-args", "youtub
             "--no-check-certificates",
             "--force-ipv4",
             "--socket-timeout", "10",
+            "--verbose",        // debug lines on stderr, so a slow or failed lookup says what it was doing
             ...youtubeArgs(clientArgs, isFallbackClient(clientArgs) ? 1 : 0),
             "-f", "bestaudio/ba/b/best",
             "-g",               // Direct stream URL
@@ -268,8 +278,7 @@ function extractStreamUrl(searchQuery, clientArgs = ["--extractor-args", "youtub
         // A blocked YouTube can hang on retries; give up so the SoundCloud fallback still has time
         const killTimer = setTimeout(() => {
             killProcessGroup(child);
-            const lastLine = (stderr || "").trim().split(/\r?\n/).filter(Boolean).pop() || "no output";
-            console.warn(`[Music] ⏱️ YouTube lookup killed after ${Math.round(youtubeLookupTimeoutMs() / 1000)}s. Last yt-dlp line: ${lastLine.slice(0, 160)}`);
+            console.warn(`[Music] ⏱️ YouTube lookup killed after ${Math.round(youtubeLookupTimeoutMs() / 1000)}s. Last yt-dlp lines:\n${ytDlpTail(stderr)}`);
             reject(new Error(YOUTUBE_TIMEOUT_MESSAGE));
         }, youtubeLookupTimeoutMs());
 
@@ -295,6 +304,7 @@ function extractStreamUrl(searchQuery, clientArgs = ["--extractor-args", "youtub
                 }
             }
             const cleanErr = (stderr || "").split(/\r?\n/).filter(l => l.includes("ERROR:")).join(" ") || `Exit code ${code}`;
+            console.warn(`[Music] 🔎 YouTube lookup failed after ${elapsed}s (exit ${code}). Last yt-dlp lines:\n${ytDlpTail(stderr)}`);
             reject(new Error(cleanErr.slice(0, 120)));
         });
 
