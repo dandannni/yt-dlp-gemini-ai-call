@@ -5,6 +5,7 @@ import crypto from "crypto";
 import { CONFIG } from "../config.js";
 import { findMatchingTrackInGridFS, listGridFSTracks } from "../db.js";
 import { recordFailure } from "./logger.js";
+import { findCachedSong, recordSongPlay } from "./songCache.js";
 
 export const musicQueue = new Map();
 
@@ -105,7 +106,10 @@ export async function ensureYtDlpBinary() {
     try {
         if (!fs.existsSync(localBinDir)) fs.mkdirSync(localBinDir, { recursive: true });
         console.log("[Music] 📥 Downloading standalone yt-dlp binary for pure Node environment...");
-        const res = await fetch("https://github.com/yt-dlp/yt-dlp-nightly-builds/releases/latest/download/yt-dlp", {
+        // Same pinned version as requirements.txt, never a moving "latest nightly"
+        const version = getPinnedYtDlpVersion();
+        console.log(`[Music] 📥 Pinned yt-dlp version: ${version}`);
+        const res = await fetch(`https://github.com/yt-dlp/yt-dlp/releases/download/${version}/yt-dlp`, {
             headers: { "User-Agent": "Mozilla/5.0" },
             redirect: "follow",
             signal: AbortSignal.timeout(30000)
@@ -121,6 +125,16 @@ export async function ensureYtDlpBinary() {
         console.warn("[Music] ⚠️ Could not download yt-dlp binary:", e.message);
     }
     return "yt-dlp";
+}
+
+/** yt-dlp version pinned in requirements.txt, in GitHub release tag form (e.g. "2026.12.06"). */
+function getPinnedYtDlpVersion() {
+    try {
+        const reqs = fs.readFileSync(path.resolve("requirements.txt"), "utf8");
+        const m = reqs.match(/^yt-dlp==(\d{4})\.(\d{1,2})\.(\d{1,2})(\.\d+)?\s*$/m);
+        if (m) return `${m[1]}.${m[2].padStart(2, "0")}.${m[3].padStart(2, "0")}${m[4] || ""}`;
+    } catch (_) {}
+    return "2026.12.06";
 }
 
 export function normalizeMusicQuery(raw) {
@@ -653,15 +667,19 @@ export async function searchAndDownloadMusic(callSid, query, options = {}) {
 
     console.log(`[Music] 🔍 [Call: ${callSid}] Resolving song: "${cleanQuery}"`);
 
-    // 1. Check local file on disk (CONFIG.DOWNLOAD_DIR or public/tracks)
-    const localMp3Path = path.resolve(CONFIG.DOWNLOAD_DIR, `track_${trackHash}.mp3`);
-    if (fs.existsSync(localMp3Path) && fs.statSync(localMp3Path).size > 100000) {
-        console.log(`[Music] ⚡ [Call: ${callSid}] Instant disk cache HIT: "${cleanQuery}"`);
+    // 1. Song cache: local disk first, then the durable MongoDB copy (no yt-dlp needed at all)
+    const cachedFile = await findCachedSong(trackHash);
+    if (cachedFile) {
+        console.log(`[Music] ⚡ [Call: ${callSid}] Song cache HIT: "${cleanQuery}" -> ${cachedFile}`);
         musicQueue.set(callSid, {
             status: "done",
-            url: `${CONFIG.BASE_URL}/audio/track_${trackHash}.mp3`,
+            url: `${CONFIG.BASE_URL}/audio/${cachedFile}`,
             query: cleanQuery,
             keepPlaylist: Boolean(options.keepPlaylist)
+        });
+        recordSongPlay(trackHash, {
+            query: cleanQuery,
+            source: path.resolve(CONFIG.DOWNLOAD_DIR, cachedFile)
         });
         return;
     }
@@ -711,6 +729,7 @@ export async function searchAndDownloadMusic(callSid, query, options = {}) {
             query: cached.title,
             keepPlaylist: Boolean(options.keepPlaylist)
         });
+        recordSongPlay(trackHash, { query: cleanQuery, title: cached.title, source: cached.url });
         return;
     }
 
@@ -780,6 +799,13 @@ export async function searchAndDownloadMusic(callSid, query, options = {}) {
             url: resolved.url,
             query: resolved.title,
             keepPlaylist: Boolean(options.keepPlaylist)
+        });
+
+        // Count the play; songs requested often get saved so they survive yt-dlp breakages
+        recordSongPlay(trackHash, {
+            query: cleanQuery,
+            title: resolved.title,
+            source: resolved.isLocal ? path.resolve(CONFIG.DOWNLOAD_DIR, `track_${trackHash}.mp3`) : resolved.url
         });
     } else {
         console.error(`[Music] ❌ [Call: ${callSid}] Could not resolve song: "${cleanQuery}"`);
