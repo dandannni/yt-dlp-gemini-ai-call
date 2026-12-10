@@ -9,6 +9,80 @@ import { findCachedSong, recordSongPlay } from "./songCache.js";
 
 export const musicQueue = new Map();
 
+// ==============================================================================
+// Optional YouTube cookies (gets past "Sign in to confirm you're not a bot" on Render's IPs)
+// Set ONE of:
+//   - a Render Secret File named youtube_cookies.txt (read from /etc/secrets/youtube_cookies.txt)
+//   - YOUTUBE_COOKIES_FILE = path to a Netscape cookies.txt
+//   - YOUTUBE_COOKIES = the cookies.txt text itself, or that text base64-encoded
+// With no cookies set, nothing changes.
+// ==============================================================================
+const YT_COOKIE_RUNTIME_PATH = path.join("/tmp", "yt_cookies_runtime.txt");
+let ytCookiePathCache;
+
+function readYouTubeCookieText() {
+    const candidates = [process.env.YOUTUBE_COOKIES_FILE, "/etc/secrets/youtube_cookies.txt"].filter(Boolean);
+    for (const file of candidates) {
+        try {
+            if (fs.existsSync(file)) {
+                const text = fs.readFileSync(file, "utf8");
+                if (text.trim()) return text;
+            }
+        } catch (_) {}
+    }
+    const raw = (process.env.YOUTUBE_COOKIES || "").trim();
+    if (!raw) return "";
+    if (/\t/.test(raw) || raw.startsWith("#")) return raw.replace(/\\n/g, "\n");
+    try {
+        const decoded = Buffer.from(raw, "base64").toString("utf8");
+        if (/\t/.test(decoded)) return decoded;
+    } catch (_) {}
+    return raw;
+}
+
+/**
+ * Returns a writable cookies.txt path, or null when no cookies are configured.
+ * yt-dlp rewrites the cookie file it is given, so it gets a copy in /tmp
+ * (Render secret files are read-only).
+ */
+export function getYouTubeCookiePath() {
+    if (ytCookiePathCache !== undefined) return ytCookiePathCache;
+    ytCookiePathCache = null;
+    try {
+        let text = readYouTubeCookieText();
+        if (text && text.includes("youtube.com")) {
+            if (!text.startsWith("# Netscape HTTP Cookie File") && !text.startsWith("# HTTP Cookie File")) {
+                text = "# Netscape HTTP Cookie File\n" + text;
+            }
+            fs.writeFileSync(YT_COOKIE_RUNTIME_PATH, text.endsWith("\n") ? text : text + "\n", { mode: 0o600 });
+            ytCookiePathCache = YT_COOKIE_RUNTIME_PATH;
+            console.log("[Music] 🍪 YouTube cookies loaded: YouTube requests will be signed in.");
+        } else if (text) {
+            console.warn("[Music] ⚠️ YouTube cookies are set but contain no youtube.com cookies; ignoring them.");
+        }
+    } catch (e) {
+        console.warn(`[Music] ⚠️ Could not load YouTube cookies: ${e.message}`);
+    }
+    return ytCookiePathCache;
+}
+
+/**
+ * yt-dlp args for a YouTube request. Without cookies, the given player-client args are used as before.
+ * With cookies, the iOS/Android clients are dropped (they can't use cookies): the first attempt uses
+ * yt-dlp's default clients and later attempts use tv + mweb.
+ */
+export function youtubeArgs(clientArgs = [], attempt = 0) {
+    const cookiePath = getYouTubeCookiePath();
+    if (!cookiePath) return clientArgs;
+    return attempt === 0
+        ? ["--cookies", cookiePath]
+        : ["--cookies", cookiePath, "--extractor-args", "youtube:player_client=tv,mweb"];
+}
+
+function isFallbackClient(clientArgs = []) {
+    return clientArgs.some(a => typeof a === "string" && a.includes("embedded"));
+}
+
 // In-memory stream URL cache (avoids re-resolving popular songs)
 const streamUrlCache = new Map();
 const ytVideoStreamCache = new Map();
@@ -37,7 +111,7 @@ export async function resolveYouTubeAudioStream(videoUrl) {
                     "--no-check-certificates",
                     "--force-ipv4",
                     "--socket-timeout", "10",
-                    ...clientArgs,
+                    ...youtubeArgs(clientArgs, isFallbackClient(clientArgs) ? 1 : 0),
                     "-f", "bestaudio/ba/b/best",
                     "-g",
                     videoUrl
@@ -168,7 +242,7 @@ function extractStreamUrl(searchQuery, clientArgs = ["--extractor-args", "youtub
             "--no-check-certificates",
             "--force-ipv4",
             "--socket-timeout", "10",
-            ...clientArgs,
+            ...youtubeArgs(clientArgs, isFallbackClient(clientArgs) ? 1 : 0),
             "-f", "bestaudio/ba/b/best",
             "-g",               // Direct stream URL
             "--print", "title", // Video title
@@ -226,7 +300,7 @@ function downloadAudioToDisk(searchQuery, trackHash) {
             "--no-playlist",
             "--no-check-certificates",
             "--force-ipv4",
-            "--extractor-args", "youtube:player_client=android,web",
+            ...youtubeArgs(["--extractor-args", "youtube:player_client=android,web"]),
             "-x",
             "--audio-format", "mp3",
             "--audio-quality", "5",
