@@ -503,6 +503,24 @@ router.all("/wait-loop", async (req, res) => {
             r.redirect(`${CONFIG.BASE_URL}/twiml`);
             return res.type("text/xml").send(r.toString());
         }
+        if (/\bguy\b|גיא/i.test(ql)) {
+            await updateUserSettings(caller, { english_voice: VOICES.ENGLISH.Guy });
+            await playInterruptible(r, "Voice set to Guy.", `${CONFIG.BASE_URL}/twiml`, { ...ttsOpts, voice: VOICES.ENGLISH.Guy });
+            r.redirect(`${CONFIG.BASE_URL}/twiml`);
+            return res.type("text/xml").send(r.toString());
+        }
+        if (/(search|חיפוש)/i.test(ql) && /(off|disable|stop|כבה|בטל)/i.test(ql)) {
+            await updateUserSettings(caller, { web_search: "off" });
+            await playInterruptible(r, isEn ? "Google search turned off." : "חיפוש גוגל כובה.", `${CONFIG.BASE_URL}/twiml`, ttsOpts);
+            r.redirect(`${CONFIG.BASE_URL}/twiml`);
+            return res.type("text/xml").send(r.toString());
+        }
+        if (/(search|חיפוש)/i.test(ql) && /(\bon\b|enable|start|הפעל)/i.test(ql)) {
+            await updateUserSettings(caller, { web_search: "on" });
+            await playInterruptible(r, isEn ? "Google search turned on." : "חיפוש גוגל הופעל.", `${CONFIG.BASE_URL}/twiml`, ttsOpts);
+            r.redirect(`${CONFIG.BASE_URL}/twiml`);
+            return res.type("text/xml").send(r.toString());
+        }
         if (/avri|אברי/i.test(ql)) {
             await updateUserSettings(caller, { hebrew_voice: VOICES.HEBREW.Avri });
             await playInterruptible(r, "הקול הוגדר לאברי.", `${CONFIG.BASE_URL}/twiml`, { ...ttsOpts, voice: VOICES.HEBREW.Avri });

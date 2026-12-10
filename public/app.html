@@ -1366,7 +1366,8 @@ audio.preview-audio {
         el("span", { class: "pill", text: `Model: ${cfg.model || "gemini-2.5-flash"}` }),
         el("span", { class: "pill", text: `EN: ${cfg.english_voice || "Jenny"}` }),
         el("span", { class: "pill", text: `HE: ${cfg.hebrew_voice || "Hila"}` }),
-        el("span", { class: "pill", text: `Pod Speed: ${cfg.podcast_speed || 1}x` })
+        el("span", { class: "pill", text: `Pod Speed: ${cfg.podcast_speed || 1}x` }),
+        el("span", { class: "pill", text: `Search: ${cfg.web_search === "off" ? "Off" : "On"}` })
       ]),
       el("div", { class: "row wrap" }, [
         el("span", { class: "pill info", text: `Notes ${us.notesCount ?? 0}/30` }),
@@ -1453,6 +1454,10 @@ audio.preview-audio {
     const turns = ch.chat_history || [];
     const models = ch.availableModels?.length ? ch.availableModels : [
       { id: "gemini-2.5-flash", name: "Gemini 2.5 Flash" },
+      { id: "gemini-3.8-flash", name: "Gemini 3.8 Flash" },
+      { id: "gemini-3.6-flash", name: "Gemini 3.6 Flash" },
+      { id: "gemini-3.5-flash-lite", name: "Gemini 3.5 Flash-Lite" },
+      { id: "gemini-3.1-flash-lite", name: "Gemini 3.1 Flash-Lite" },
       { id: "gemini-2.5-flash-lite", name: "Gemini 2.5 Flash-Lite" },
       { id: "gemini-flash-latest", name: "Gemini Flash (Latest)" }
     ];
@@ -1464,6 +1469,10 @@ audio.preview-audio {
       el("option", { value: "default", text: "Default", selected: (cfg.system_prompt_preset || "default") === "default" }),
       el("option", { value: "tutor", text: "Tutor", selected: cfg.system_prompt_preset === "tutor" }),
       el("option", { value: "brief", text: "Brief", selected: cfg.system_prompt_preset === "brief" })
+    ]);
+    const searchSel = el("select", { class: "compact", "aria-label": "Google Search" }, [
+      el("option", { value: "on", text: "Search On", selected: cfg.web_search !== "off" }),
+      el("option", { value: "off", text: "Search Off", selected: cfg.web_search === "off" })
     ]);
     const langSel = el("select", { class: "compact", "aria-label": "AI Language" }, [
       el("option", { value: "en", text: "EN", selected: (cfg.language || "en") !== "he" }),
@@ -1483,13 +1492,15 @@ audio.preview-audio {
     modelSel.addEventListener("change", () => updateAiCfg({ model: modelSel.value }));
     personaSel.addEventListener("change", () => updateAiCfg({ system_prompt_preset: personaSel.value }));
     langSel.addEventListener("change", () => updateAiCfg({ language: langSel.value }));
+    searchSel.addEventListener("change", () => updateAiCfg({ web_search: searchSel.value }));
 
     // Slim single-row chatbot top toolbar
     root.appendChild(el("div", { class: "chat-toolbar" }, [
       el("div", { class: "row", style: "gap:5px; flex:1; min-width:0; overflow-x:auto;" }, [
         modelSel,
         personaSel,
-        langSel
+        langSel,
+        searchSel
       ]),
       el("div", { class: "row", style: "gap:4px; flex-shrink:0;" }, [
         el("button", {
