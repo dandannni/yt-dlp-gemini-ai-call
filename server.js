@@ -25,7 +25,7 @@ import {
     handlePlayerSave,
     handlePlayerPostFinish,
     verifyStreamToken,
-    saveActivePodcastProgress
+    saveActivePlaybackProgress
 } from "./src/services/player.js";
 
 // Route Modules
@@ -38,6 +38,7 @@ import newsRoutes from "./src/routes/newsRoutes.js";
 import voiceCommandRoutes from "./src/routes/voiceCommandRoutes.js";
 import youtubeRoutes from "./src/routes/youtubeRoutes.js";
 import appRoutes from "./src/routes/appRoutes.js";
+import resumeRoutes from "./src/routes/resumeRoutes.js";
 
 const app = express();
 app.set("trust proxy", 1);
@@ -284,13 +285,14 @@ app.use("/podcasts", podcastRoutes);      // /podcasts/menu, /podcasts/browse...
 app.use("/youtube", youtubeRoutes);        // /youtube/menu, /youtube/browse...
 app.use("/news", newsRoutes);              // /news/menu, /news/read, /news/action...
 app.use("/voice-command", voiceCommandRoutes); // #, universal voice command shortcut & notes
+app.use("/resume", resumeRoutes);          // "continue where I left off" (main menu 9)
 app.use("/app", appRoutes);                // Mobile Web Dashboard (/app, /app/login, /app/api/*)
 
-// Twilio Call Status Callback (saves podcast progress automatically if caller hangs up mid-episode)
+// Twilio Call Status Callback (saves song/podcast position automatically if caller hangs up mid-play)
 app.all("/call-status", async (req, res) => {
     try {
         clearCallWelcome(req.body?.CallSid);
-        await saveActivePodcastProgress(req.body?.CallSid, req.body?.From);
+        await saveActivePlaybackProgress(req.body?.CallSid, req.body?.From);
     } catch (_) {}
     res.status(200).send("OK");
 });

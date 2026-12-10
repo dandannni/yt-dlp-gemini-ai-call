@@ -112,6 +112,8 @@ function cleanNoteText(raw) {
         .trim();
 }
 
+const RESUME_PHRASE = /where (i|we) (left|stopped)|left off|pick up where|continue where|carry on where|מאיפה ש(הפסקתי|עצרתי)|איפה ש(הפסקתי|עצרתי)|להמשיך מאיפה/i;
+
 async function prepareVoiceCommandAsync(callSid, caller, recordingUrl, user) {
     voiceCmdQueue.set(callSid, { status: "pending", startTime: Date.now() });
     const isEn = user.settings?.language !== "he";
@@ -134,8 +136,9 @@ async function prepareVoiceCommandAsync(callSid, caller, recordingUrl, user) {
             return;
         }
 
-        const intent = (parsed.intent || "chat").toLowerCase();
         const query = parsed.query.trim();
+        // "Continue where I left off" -> same as pressing 9 in the main menu (song, podcast or chat)
+        const intent = RESUME_PHRASE.test(query) ? "resume" : (parsed.intent || "chat").toLowerCase();
         const action = (parsed.action || "").trim().toLowerCase();
         const payload = { intent, query, action };
 
@@ -326,6 +329,12 @@ router.all("/wait-loop", async (req, res) => {
 
     voiceCmdQueue.delete(callSid);
     const { intent, query, action, channelId, spokenText, items, mode, podcastId, podcastTitle, feedUrl, episodes, itunesMatch, ytChannel, ytVideos, transitSteps, album, replyText, replyFile } = job.payload;
+
+    // 0. Continue where I left off
+    if (intent === "resume") {
+        r.redirect(`${CONFIG.BASE_URL}/resume`);
+        return res.type("text/xml").send(r.toString());
+    }
 
     // 0a. Transit & Directions Step-by-Step Guide
     if (intent === "transit") {

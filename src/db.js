@@ -35,6 +35,8 @@ export function getDefaultUserData(phone) {
         youtube_channels: [],
         podcast_progress: {},
         last_podcast: null,
+        last_song: null,
+        last_chat_at: null,
         voice_notes: [],
         settings: {
             language: "en", // Default to English ('en' | 'he')
@@ -412,6 +414,7 @@ export async function saveChatHistory(phone, role, text) {
             role: role === "user" ? "user" : "model",
             parts: [{ text }]
         });
+        u.last_chat_at = Date.now();
         if (u.chat_history.length > 16) {
             u.chat_history = u.chat_history.slice(-16);
         }
@@ -529,6 +532,31 @@ export async function clearPodcastProgress(phone, episodeKey) {
         if (u.last_podcast && u.last_podcast.episodeKey === episodeKey) {
             u.last_podcast = null;
         }
+    });
+}
+
+// "Continue where I left off": last song position (podcasts use last_podcast, chat uses last_chat_at)
+export async function saveLastSong(phone, song = {}) {
+    if (!phone || !song.title) return null;
+    return updateUser(phone, (u) => {
+        u.last_song = {
+            title: String(song.title).slice(0, 200),
+            fileUrl: song.fileUrl || "",
+            offset: Math.max(0, Math.round(Number(song.offset) || 0)),
+            playlist: song.playlist && Array.isArray(song.playlist.tracks) && song.playlist.tracks.length <= 50
+                ? { name: song.playlist.name || "", tracks: song.playlist.tracks, currentIndex: song.playlist.currentIndex || 0 }
+                : null,
+            updatedAt: Date.now()
+        };
+    });
+}
+
+export async function clearLastSong(phone, title = null) {
+    if (!phone) return null;
+    return updateUser(phone, (u) => {
+        if (!u.last_song) return;
+        if (title && u.last_song.title !== title) return;
+        u.last_song = null;
     });
 }
 

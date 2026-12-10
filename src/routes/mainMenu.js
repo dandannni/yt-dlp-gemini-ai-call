@@ -1,7 +1,9 @@
 import express from "express";
 import twilio from "twilio";
 import { CONFIG } from "../config.js";
-import { gatherSegmentsOrSay, getUserTtsOptions } from "../services/tts.js";
+import { gatherSegmentsOrSay, playSegmentsInterruptible, getUserTtsOptions } from "../services/tts.js";
+import { flushStalePlaybackForCaller } from "../services/player.js";
+import { getResumeCandidate, getResumeOfferText } from "../services/resume.js";
 import { getWhatsNewSegments } from "../services/whatsNew.js";
 import { getUser, isCallerVerified, isWhatsNewEnabled } from "../db.js";
 
@@ -22,9 +24,13 @@ router.all("/twiml", async (req, res) => {
         return res.type("text/xml").send(r.toString());
     }
 
+    // If the caller's previous call dropped mid-song/podcast, save where it stopped before reading the profile
+    await flushStalePlaybackForCaller(caller, req.body.CallSid);
+
     const user = await getUser(caller);
     const isEn = user.settings?.language !== "he"; // Default English
     const ttsOpts = getUserTtsOptions(user);
+    const resumeCandidate = getResumeCandidate(user);
 
     console.log(`[Menu] 📞 [Call: ${req.body.CallSid}] Main menu presented to ${caller} (Language: ${user.settings?.language || "en"})`);
 
@@ -42,6 +48,16 @@ router.all("/twiml", async (req, res) => {
         ...whatsNew,
         { text: menuPrompt, voice: isEn ? ttsOpts.english_voice : ttsOpts.hebrew_voice }
     ];
+
+    // "Continue where I left off": short static offer first, so 9 works the moment the call connects
+    if (resumeCandidate) {
+        await playSegmentsInterruptible(
+            r,
+            [{ text: getResumeOfferText(resumeCandidate.type, isEn), voice: isEn ? ttsOpts.english_voice : ttsOpts.hebrew_voice }],
+            `${CONFIG.BASE_URL}/main-menu-router`,
+            ttsOpts
+        );
+    }
 
     await gatherSegmentsOrSay(
         r,
@@ -81,6 +97,9 @@ router.all("/main-menu-router", async (req, res) => {
             break;
         case "7":
             r.redirect(`${CONFIG.BASE_URL}/albums/menu`);
+            break;
+        case "9":
+            r.redirect(`${CONFIG.BASE_URL}/resume`);
             break;
         case "0":
             r.redirect(`${CONFIG.BASE_URL}/chat/settings`);
