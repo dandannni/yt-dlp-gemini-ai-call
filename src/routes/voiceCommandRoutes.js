@@ -514,7 +514,7 @@ router.all("/wait-loop", async (req, res) => {
     if (intent === "music" || intent === "music_long") {
         const cleanQuery = normalizeMusicQuery(query);
         await saveMusicHistory(caller, cleanQuery);
-        searchAndDownloadMusic(callSid, cleanQuery, { isLong: intent === "music_long" });
+        searchAndDownloadMusic(callSid, cleanQuery, { isLong: intent === "music_long", phone: caller });
         await playSegmentsInterruptible(
             r,
             isEn

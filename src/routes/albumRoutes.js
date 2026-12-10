@@ -169,7 +169,7 @@ export function openAlbumById(callSid, albumId) {
     return selected;
 }
 
-function startTrackPlayback(callSid, trackObj, r, playlistContext = null) {
+function startTrackPlayback(callSid, trackObj, r, playlistContext = null, phone = null) {
     const title = typeof trackObj === "string" ? trackObj : trackObj.title;
     const file = typeof trackObj === "object" ? trackObj.file : null;
     const playerState = getPlayerSession(callSid);
@@ -193,7 +193,7 @@ function startTrackPlayback(callSid, trackObj, r, playlistContext = null) {
 
     // Dynamic resolution fallback
     console.log(`[Albums] 🔍 [Call: ${callSid}] Dynamic resolution for "${title}"`);
-    searchAndDownloadMusic(callSid, title);
+    searchAndDownloadMusic(callSid, title, { keepPlaylist: Boolean(playlistContext), phone });
     r.redirect(`${CONFIG.BASE_URL}/music/wait-loop`);
 }
 
@@ -335,7 +335,7 @@ router.all("/action", async (req, res) => {
         };
 
         console.log(`[Albums] 🔀 [Call: ${req.body.CallSid}] Starting shuffle playback with: "${currentTrack.title || currentTrack}"`);
-        startTrackPlayback(req.body.CallSid, currentTrack, r, playlistContext);
+        startTrackPlayback(req.body.CallSid, currentTrack, r, playlistContext, req.body.From);
         return res.type("text/xml").send(r.toString());
     }
 
@@ -349,7 +349,7 @@ router.all("/action", async (req, res) => {
         };
 
         console.log(`[Albums] ▶️ [Call: ${req.body.CallSid}] Playing track: "${currentTrack.title || currentTrack}" (Index: ${session.trackIndex})`);
-        startTrackPlayback(req.body.CallSid, currentTrack, r, playlistContext);
+        startTrackPlayback(req.body.CallSid, currentTrack, r, playlistContext, req.body.From);
         return res.type("text/xml").send(r.toString());
     }
 

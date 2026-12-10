@@ -272,8 +272,11 @@ function ensureUserSettingsDefaults(doc) {
     if (!doc.settings.hebrew_voice) {
         doc.settings.hebrew_voice = "he-IL-HilaNeural";
     }
-    if (!doc.settings.search_engine || doc.settings.search_engine.startsWith("ytsearch")) {
+    // Song search source: SoundCloud by default, YouTube when the caller switches to it (Music menu, key 5)
+    if (!String(doc.settings.search_engine || "").startsWith("ytsearch")) {
         doc.settings.search_engine = "scsearch6:";
+    } else {
+        doc.settings.search_engine = "ytsearch1:";
     }
     if (!Array.isArray(doc.custom_podcasts)) doc.custom_podcasts = [];
     if (!Array.isArray(doc.youtube_channels)) doc.youtube_channels = [];

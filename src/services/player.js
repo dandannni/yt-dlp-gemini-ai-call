@@ -609,8 +609,15 @@ export async function handlePlayerPlay(req, res) {
     });
     g.play(playUrl);
 
+    const pl = session.playlist;
+    const playlistHasNext = session.type === "music" && Array.isArray(pl?.tracks) &&
+        ((pl.currentIndex || 0) + 1) < pl.tracks.length;
+
     if (session.type === "podcast") {
         // Defer prompt to /player-post-finish so 20-minute chunks can seamlessly auto-continue
+        r.redirect(`${CONFIG.BASE_URL}/player-post-finish`);
+    } else if (playlistHasNext) {
+        // Playlist with songs left: go straight to the next song, no "Finished" prompt in between
         r.redirect(`${CONFIG.BASE_URL}/player-post-finish`);
     } else {
         const finishMsg = isEn ? "Finished. Press 8 to save, or Star for menu." : "ההשמעה הסתיימה. לחץ 8 לשמירה, או כוכבית לתפריט.";
@@ -738,7 +745,7 @@ export async function handlePlayerAction(req, res) {
                 return res.type("text/xml").send(r.toString());
             }
             const { searchAndDownloadMusic } = await import("./music.js");
-            searchAndDownloadMusic(req.body.CallSid, nextTitle, { keepPlaylist: true });
+            searchAndDownloadMusic(req.body.CallSid, nextTitle, { keepPlaylist: true, phone: req.body.From });
             r.redirect(`${CONFIG.BASE_URL}/music/wait-loop`);
             return res.type("text/xml").send(r.toString());
         }
@@ -968,7 +975,7 @@ export async function handlePlayerPostFinish(req, res) {
                 }
 
                 const { searchAndDownloadMusic } = await import("./music.js");
-                searchAndDownloadMusic(req.body.CallSid, nextTitle);
+                searchAndDownloadMusic(req.body.CallSid, nextTitle, { keepPlaylist: true, phone });
                 r.redirect(`${CONFIG.BASE_URL}/music/wait-loop`);
                 return res.type("text/xml").send(r.toString());
             }
