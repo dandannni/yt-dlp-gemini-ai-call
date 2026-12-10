@@ -14,6 +14,7 @@ import { ensureYtDlpBinary } from "./src/services/music.js";
 import { attachMediaStreamServer } from "./src/services/liveCall.js";
 import { warmupWhatsNew, clearCallWelcome } from "./src/services/whatsNew.js";
 import { recordFailure, trackOutboundBytes, getFailureSummary, metrics } from "./src/services/logger.js";
+import { startKeepAlive } from "./src/services/keepAlive.js";
 
 // Core Services
 import {
@@ -24,7 +25,7 @@ import {
     handlePlayerSave,
     handlePlayerPostFinish,
     verifyStreamToken,
-    saveActivePodcastProgress
+    saveActivePlaybackProgress
 } from "./src/services/player.js";
 
 // Route Modules
@@ -32,11 +33,13 @@ import mainMenuRoutes from "./src/routes/mainMenu.js";
 import geminiChatRoutes from "./src/routes/geminiChat.js";
 import musicRoutes from "./src/routes/musicRoutes.js";
 import albumRoutes from "./src/routes/albumRoutes.js";
+import djRoutes from "./src/routes/djRoutes.js";
 import podcastRoutes from "./src/routes/podcastRoutes.js";
 import newsRoutes from "./src/routes/newsRoutes.js";
 import voiceCommandRoutes from "./src/routes/voiceCommandRoutes.js";
 import youtubeRoutes from "./src/routes/youtubeRoutes.js";
 import appRoutes from "./src/routes/appRoutes.js";
+import resumeRoutes from "./src/routes/resumeRoutes.js";
 
 const app = express();
 app.set("trust proxy", 1);
@@ -54,7 +57,7 @@ app.use((req, res, next) => {
     }
 
     const isAudioPath = req.path.startsWith("/audio") || req.path.startsWith("/tracks") || req.path === "/stream-audio" || (req.path.startsWith("/music/") && req.path.endsWith(".mp3"));
-    const isHealthPath = req.path === "/health" || req.path === "/" || req.path === "/favicon.ico";
+    const isHealthPath = req.path === "/health" || req.path === "/ping" || req.path === "/" || req.path === "/favicon.ico";
     const isAppPath = req.path === "/app" || req.path.startsWith("/app/");
     const callSid = req.body?.CallSid || req.query?.callSid || null;
     if (isAudioPath) {
@@ -109,6 +112,12 @@ app.use((req, res, next) => {
 // ------------------------------------------------------------------------------
 app.get("/", (req, res) => {
     res.send("🚀 Voice OS v10.1 Low-Bandwidth Online! Connected and ready.");
+});
+
+// Lightweight keep-alive target for the self-ping and external uptime pingers.
+// Does no DB or telemetry work, and is excluded from request logging.
+app.get("/ping", (req, res) => {
+    res.set("Cache-Control", "no-store").type("text/plain").send("ok");
 });
 
 app.get("/health", (req, res) => {
@@ -272,18 +281,20 @@ app.all("/player-post-finish", handlePlayerPostFinish);
 app.use("/", mainMenuRoutes);              // /twiml, /main-menu-router
 app.use("/chat", geminiChatRoutes);        // /chat/menu, /chat/process-speech, /chat/settings...
 app.use("/music", musicRoutes);            // /music/menu, /music/process-search, /music/browse...
+app.use("/dj", djRoutes);                  // /dj/menu, /dj/select, /dj/more (AI DJ by mood)
 app.use("/albums", albumRoutes);          // /albums/menu, /albums/select, /albums/browse...
 app.use("/podcasts", podcastRoutes);      // /podcasts/menu, /podcasts/browse...
 app.use("/youtube", youtubeRoutes);        // /youtube/menu, /youtube/browse...
 app.use("/news", newsRoutes);              // /news/menu, /news/read, /news/action...
 app.use("/voice-command", voiceCommandRoutes); // #, universal voice command shortcut & notes
+app.use("/resume", resumeRoutes);          // "continue where I left off" (main menu 9)
 app.use("/app", appRoutes);                // Mobile Web Dashboard (/app, /app/login, /app/api/*)
 
-// Twilio Call Status Callback (saves podcast progress automatically if caller hangs up mid-episode)
+// Twilio Call Status Callback (saves song/podcast position automatically if caller hangs up mid-play)
 app.all("/call-status", async (req, res) => {
     try {
         clearCallWelcome(req.body?.CallSid);
-        await saveActivePodcastProgress(req.body?.CallSid, req.body?.From);
+        await saveActivePlaybackProgress(req.body?.CallSid, req.body?.From);
     } catch (_) {}
     res.status(200).send("OK");
 });
@@ -328,6 +339,7 @@ async function startServer() {
         console.log(`====================================================`);
         warmupStaticPrompts().catch(() => {});
         warmupWhatsNew().catch(() => {});
+        startKeepAlive();
         ensureYtDlpBinary().catch((err) => console.warn("[Startup] yt-dlp binary check:", err.message));
         // NOTE: Startup podcast bulk-downloading removed to prevent Render 512MB OOM crashes and 5GB bandwidth exhaustion!
         // Podcasts now stream on-demand in 0.14s at 20kbps directly via FFmpeg HTTP Range / pipe!

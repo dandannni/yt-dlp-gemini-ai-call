@@ -9,6 +9,7 @@ import {
     getUserTtsOptions
 } from "../services/tts.js";
 import { getPlayerSession } from "../services/player.js";
+import { consumePendingSongOffset } from "../services/resume.js";
 import { searchAndDownloadMusic, musicQueue, normalizeMusicQuery, searchSourceFromSettings } from "../services/music.js";
 import { analyzeAudioIntent } from "../services/gemini.js";
 import { recordFailure } from "../services/logger.js";
@@ -284,35 +285,27 @@ router.all("/wait-loop", async (req, res) => {
         playerState.type = "music";
         playerState.title = task.query;
         playerState.fileUrl = task.url;
-        playerState.offset = 0;
+        playerState.offset = consumePendingSongOffset(req.body.CallSid); // 0 unless resuming a song
         playerState.isPaused = false;
         playerState.volume = 1.0;
         if (!task.keepPlaylist) {
             playerState.playlist = null;
         }
-        playerState.returnUrl = `${CONFIG.BASE_URL}/music/menu`;
+        playerState.returnUrl = (task.keepPlaylist && playerState.playlist?.returnUrl) || `${CONFIG.BASE_URL}/music/menu`;
 
         r.redirect(`${CONFIG.BASE_URL}/player-play`);
         return res.type("text/xml").send(r.toString());
     }
 
     if (task.status === "error" || (Date.now() - task.startTime > 35000)) {
+        consumePendingSongOffset(req.body.CallSid);
         console.warn(`[Music] ❌ [Call: ${req.body.CallSid}] Song resolution error or timeout: "${task.query}"`);
-
-        // Inside a playlist: skip the song that failed and move on to the next one
-        const failedState = getPlayerSession(req.body.CallSid);
-        const pl = failedState.playlist;
-        if (task.keepPlaylist && Array.isArray(pl?.tracks) && ((pl.currentIndex || 0) + 1) < pl.tracks.length) {
+        // Inside a playlist / AI DJ set: skip the broken song instead of stopping the music
+        if (task.keepPlaylist && getPlayerSession(req.body.CallSid).playlist?.tracks?.length > 0) {
             musicQueue.delete(req.body.CallSid);
-            failedState.type = "music";
-            const skipMsg = isEn ? "Could not find this song, skipping to the next one." : "לא מצאתי את השיר, עובר לשיר הבא.";
-            await playInterruptible(r, skipMsg, `${CONFIG.BASE_URL}/player-post-finish`, {
-                voice: isEn ? user.settings?.english_voice : user.settings?.hebrew_voice
-            });
             r.redirect(`${CONFIG.BASE_URL}/player-post-finish`);
             return res.type("text/xml").send(r.toString());
         }
-
         const errPrompt = isEn ? "Could not find the song. Please try another search." : "שגיאה במציאת השיר. אנא נסה שוב.";
         await playInterruptible(r, errPrompt, `${CONFIG.BASE_URL}/music/menu`, {
             voice: isEn ? user.settings?.english_voice : user.settings?.hebrew_voice

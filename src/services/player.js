@@ -15,7 +15,9 @@ import {
     savePodcastProgress,
     clearPodcastProgress,
     savePodcastClip,
-    updateUserSettings
+    updateUserSettings,
+    saveLastSong,
+    clearLastSong
 } from "../db.js";
 import { recordFailure, trackOutboundBytes } from "./logger.js";
 
@@ -312,6 +314,8 @@ export function getPlayerSession(callSid) {
             offset: 0,
             startTime: Date.now(),
             isPaused: false,
+            isPlaying: false, // true only while audio is actually streaming to the caller
+            songFinished: false,
             volume: 1.0,
             returnUrl: `${CONFIG.BASE_URL}/twiml`,
             playlist: null,
@@ -328,15 +332,39 @@ export function getPlayerSession(callSid) {
     return playerSessions.get(callSid);
 }
 
-export async function saveActivePodcastProgress(callSid, phone, explicitOffset = null) {
+function getLiveOffset(session) {
+    const mult = session.type === "podcast" ? (session.speed || 1.0) : 1.0;
+    const elapsed = session.isPlaying && !session.isPaused && session.startTime
+        ? ((Date.now() - session.startTime) / 1000) * mult
+        : 0;
+    return Math.max(0, (session.offset || 0) + elapsed);
+}
+
+function rememberSong(phone, session, offset) {
+    if (!phone || session.type !== "music" || session.songFinished) return Promise.resolve(null);
+    const title = session.title || session.query;
+    if (!title || !session.fileUrl) return Promise.resolve(null);
+    return saveLastSong(phone, {
+        title,
+        fileUrl: session.fileUrl,
+        offset,
+        playlist: session.playlist
+    }).catch(() => null);
+}
+
+/**
+ * Persists the caller's current song or podcast position (used on hangup and before voice commands)
+ * so "continue where I left off" can pick it up on the next call.
+ */
+export async function saveActivePlaybackProgress(callSid, phone, explicitOffset = null) {
     const session = playerSessions.get(callSid);
-    if (!session || session.type !== "podcast" || !session.episodeKey || !phone) return;
-    let offsetSec = explicitOffset;
-    if (offsetSec === null || offsetSec === undefined) {
-        const mult = session.speed || 1.0;
-        const elapsed = !session.isPaused && session.startTime ? ((Date.now() - session.startTime) / 1000) * mult : 0;
-        offsetSec = Math.max(0, (session.offset || 0) + elapsed);
+    if (!session || !phone) return;
+    const offsetSec = (explicitOffset === null || explicitOffset === undefined) ? getLiveOffset(session) : explicitOffset;
+    if (session.type === "music") {
+        await rememberSong(phone, session, offsetSec);
+        return;
     }
+    if (session.type !== "podcast" || !session.episodeKey) return;
     if (offsetSec >= 10) {
         await savePodcastProgress(phone, session.episodeKey, offsetSec, {
             title: session.title,
@@ -346,6 +374,27 @@ export async function saveActivePodcastProgress(callSid, phone, explicitOffset =
             feedUrl: session.feedUrl
         });
     }
+}
+
+// Backward-compatible name
+export const saveActivePodcastProgress = saveActivePlaybackProgress;
+
+/**
+ * When a caller rings back, flush any playback still marked live from their previous (dropped) call.
+ * Covers dropped calls even when Twilio's status callback is not configured.
+ */
+export async function flushStalePlaybackForCaller(phone, currentCallSid) {
+    if (!phone) return;
+    const jobs = [];
+    for (const [sid, session] of playerSessions.entries()) {
+        if (sid === currentCallSid || session.phone !== phone || !session.isPlaying) continue;
+        jobs.push(
+            saveActivePlaybackProgress(sid, phone)
+                .catch(() => {})
+                .finally(() => { session.isPlaying = false; })
+        );
+    }
+    if (jobs.length > 0) await Promise.all(jobs);
 }
 
 /**
@@ -543,6 +592,7 @@ export async function handlePlayerPlay(req, res) {
     }
 
     if (session.isPaused) {
+        session.isPlaying = false;
         const pauseMsg = isEn ? "Paused. Press 5 to resume, or Star for menu." : "מושהה. לחץ 5 להמשך, או כוכבית לתפריט.";
         await gatherPlayOrSay(
             r,
@@ -557,6 +607,9 @@ export async function handlePlayerPlay(req, res) {
     }
 
     session.startTime = Date.now();
+    session.isPlaying = true;
+    session.phone = req.body.From || session.phone || null;
+    session.songFinished = false;
     const cb = Date.now();
     const token = generateStreamToken(req.body.CallSid);
     const offset = Math.max(0, parseFloat(session.offset) || 0);
@@ -586,6 +639,11 @@ export async function handlePlayerPlay(req, res) {
         }
     }
 
+    // Remember the song (and album/playlist) so a dropped call can resume it
+    if (session.type === "music") {
+        rememberSong(req.body.From, session, offset);
+    }
+
     console.log(`[Player] ▶️ [Call: ${req.body.CallSid}] Playing: "${session.title || session.query}" from ${session.offset.toFixed(1)}s${session.type === "podcast" ? ` (dur=${session.lastChunkDuration}s spd=${speed}x)` : ""}`);
 
     // Periodically persist podcast progress on chunks / seeks so even sudden hangups retain resume bookmark
@@ -610,14 +668,11 @@ export async function handlePlayerPlay(req, res) {
     g.play(playUrl);
 
     const pl = session.playlist;
-    const playlistHasNext = session.type === "music" && Array.isArray(pl?.tracks) &&
-        ((pl.currentIndex || 0) + 1) < pl.tracks.length;
+    const playlistContinues = session.type === "music" && pl?.tracks?.length > 0
+        && ((pl.currentIndex || 0) + 1 < pl.tracks.length || pl.refillUrl);
 
-    if (session.type === "podcast") {
-        // Defer prompt to /player-post-finish so 20-minute chunks can seamlessly auto-continue
-        r.redirect(`${CONFIG.BASE_URL}/player-post-finish`);
-    } else if (playlistHasNext) {
-        // Playlist with songs left: go straight to the next song, no "Finished" prompt in between
+    if (session.type === "podcast" || playlistContinues) {
+        // Podcasts: defer prompt so chunks auto-continue. Playlists/AI DJ: go straight to the next song. to /player-post-finish so 20-minute chunks can seamlessly auto-continue
         r.redirect(`${CONFIG.BASE_URL}/player-post-finish`);
     } else {
         const finishMsg = isEn ? "Finished. Press 8 to save, or Star for menu." : "ההשמעה הסתיימה. לחץ 8 לשמירה, או כוכבית לתפריט.";
@@ -646,10 +701,16 @@ export async function handlePlayerAction(req, res) {
     const ttsOpts = getUserTtsOptions(user);
     const key = req.body.Digits;
 
-    if (!session.isPaused && session.startTime) {
+    if (session.isPlaying && !session.isPaused && session.startTime) {
         const mult = session.type === "podcast" ? (session.speed || 1.0) : 1.0;
         const elapsed = ((Date.now() - session.startTime) / 1000) * mult;
         session.offset = Math.max(0, session.offset + elapsed);
+    }
+    // Audio stops while any key is handled; /player-play sets this back once playback restarts
+    session.isPlaying = false;
+
+    if (session.type === "music") {
+        rememberSong(req.body.From, session, session.offset);
     }
 
     if (session.type === "podcast" && session.episodeKey && req.body.From && ["*", "#", "5", "1", "3", "4", "6", "0", "9"].includes(key)) {
@@ -747,6 +808,10 @@ export async function handlePlayerAction(req, res) {
             const { searchAndDownloadMusic } = await import("./music.js");
             searchAndDownloadMusic(req.body.CallSid, nextTitle, { keepPlaylist: true, phone: req.body.From });
             r.redirect(`${CONFIG.BASE_URL}/music/wait-loop`);
+            return res.type("text/xml").send(r.toString());
+        }
+        if (session.playlist.refillUrl) {
+            r.redirect(session.playlist.refillUrl);
             return res.type("text/xml").send(r.toString());
         }
     }
@@ -904,6 +969,13 @@ export async function handlePlayerPostFinish(req, res) {
     const key = req.body.Digits;
     const returnDest = session.returnUrl || `${CONFIG.BASE_URL}/twiml`;
 
+    // The audio has ended by the time we get here
+    session.isPlaying = false;
+    if (session.type === "music" && !session.songFinished) {
+        session.songFinished = true;
+        if (phone) clearLastSong(phone, session.title || session.query).catch(() => {});
+    }
+
     try {
         // Seamless auto-continuation for long podcasts split into fast low-bandwidth chunks
         if (!key && session.type === "podcast" && session.lastChunkCapped) {
@@ -977,6 +1049,11 @@ export async function handlePlayerPostFinish(req, res) {
                 const { searchAndDownloadMusic } = await import("./music.js");
                 searchAndDownloadMusic(req.body.CallSid, nextTitle, { keepPlaylist: true, phone });
                 r.redirect(`${CONFIG.BASE_URL}/music/wait-loop`);
+                return res.type("text/xml").send(r.toString());
+            }
+            // Endless AI DJ: fetch another set for the same mood
+            if (session.playlist.refillUrl) {
+                r.redirect(session.playlist.refillUrl);
                 return res.type("text/xml").send(r.toString());
             }
         }

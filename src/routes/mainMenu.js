@@ -1,7 +1,9 @@
 import express from "express";
 import twilio from "twilio";
 import { CONFIG } from "../config.js";
-import { gatherSegmentsOrSay, getUserTtsOptions } from "../services/tts.js";
+import { gatherSegmentsOrSay, playSegmentsInterruptible, getUserTtsOptions } from "../services/tts.js";
+import { flushStalePlaybackForCaller } from "../services/player.js";
+import { getResumeCandidate, getResumeOfferText } from "../services/resume.js";
 import { getWhatsNewSegments } from "../services/whatsNew.js";
 import { getUser, isCallerVerified, isWhatsNewEnabled } from "../db.js";
 
@@ -22,9 +24,13 @@ router.all("/twiml", async (req, res) => {
         return res.type("text/xml").send(r.toString());
     }
 
+    // If the caller's previous call dropped mid-song/podcast, save where it stopped before reading the profile
+    await flushStalePlaybackForCaller(caller, req.body.CallSid);
+
     const user = await getUser(caller);
     const isEn = user.settings?.language !== "he"; // Default English
     const ttsOpts = getUserTtsOptions(user);
+    const resumeCandidate = getResumeCandidate(user);
 
     console.log(`[Menu] 📞 [Call: ${req.body.CallSid}] Main menu presented to ${caller} (Language: ${user.settings?.language || "en"})`);
 
@@ -32,16 +38,26 @@ router.all("/twiml", async (req, res) => {
     const whatsNew = whatsNewActive ? await getWhatsNewSegments(req.body.CallSid, user, isEn) : [];
     const menuPrompt = whatsNew.length > 0
         ? (isEn
-            ? "Press 1 for AI Assistant, 2 for Music, 3 for Podcasts, 4 for News, 7 for Featured Albums, 0 for Settings, or Pound anytime for voice commands."
-            : "לחץ 1 לבינה מלאכותית, 2 למוזיקה, 3 לפודקאסטים, 4 לחדשות, 7 לאלבומים מובילים, 0 להגדרות, או סולמית בכל שלב לפקודה קולית.")
+            ? "Press 1 for AI Assistant, 2 for Music, 3 for Podcasts, 4 for News, 6 for AI DJ by mood, 7 for Featured Albums, 0 for Settings, or Pound anytime for voice commands."
+            : "לחץ 1 לבינה מלאכותית, 2 למוזיקה, 3 לפודקאסטים, 4 לחדשות, 6 לדי ג'יי חכם לפי מצב רוח, 7 לאלבומים מובילים, 0 להגדרות, או סולמית בכל שלב לפקודה קולית.")
         : (isEn
-            ? "Welcome to Voice OS. Press 1 for AI Assistant, 2 for Music, 3 for Podcasts, 4 for News, 7 for Featured Albums, 0 for Settings, or Pound anytime for voice commands."
-            : "שלום. 1 לשיחה עם בינה מלאכותית, 2 למוזיקה, 3 לפודקאסטים, 4 לחדשות, 7 לאלבומים ולהיטים מובילים, 0 להגדרות, או סולמית בכל שלב לפקודה קולית.");
+            ? "Welcome to Voice OS. Press 1 for AI Assistant, 2 for Music, 3 for Podcasts, 4 for News, 6 for AI DJ by mood, 7 for Featured Albums, 0 for Settings, or Pound anytime for voice commands."
+            : "שלום. 1 לשיחה עם בינה מלאכותית, 2 למוזיקה, 3 לפודקאסטים, 4 לחדשות, 6 לדי ג'יי חכם לפי מצב רוח, 7 לאלבומים ולהיטים מובילים, 0 להגדרות, או סולמית בכל שלב לפקודה קולית.");
 
     const segments = [
         ...whatsNew,
         { text: menuPrompt, voice: isEn ? ttsOpts.english_voice : ttsOpts.hebrew_voice }
     ];
+
+    // "Continue where I left off": short static offer first, so 9 works the moment the call connects
+    if (resumeCandidate) {
+        await playSegmentsInterruptible(
+            r,
+            [{ text: getResumeOfferText(resumeCandidate.type, isEn), voice: isEn ? ttsOpts.english_voice : ttsOpts.hebrew_voice }],
+            `${CONFIG.BASE_URL}/main-menu-router`,
+            ttsOpts
+        );
+    }
 
     await gatherSegmentsOrSay(
         r,
@@ -79,8 +95,14 @@ router.all("/main-menu-router", async (req, res) => {
         case "4":
             r.redirect(`${CONFIG.BASE_URL}/news/menu`);
             break;
+        case "6":
+            r.redirect(`${CONFIG.BASE_URL}/dj/menu`);
+            break;
         case "7":
             r.redirect(`${CONFIG.BASE_URL}/albums/menu`);
+            break;
+        case "9":
+            r.redirect(`${CONFIG.BASE_URL}/resume`);
             break;
         case "0":
             r.redirect(`${CONFIG.BASE_URL}/chat/settings`);

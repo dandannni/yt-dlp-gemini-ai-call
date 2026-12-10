@@ -316,8 +316,9 @@ export async function playMessage(r, text, userOptions = {}) {
 export async function warmupStaticPrompts() {
     console.log("[TTS] ⚡ Warming up static prompt audio cache with pure Node Edge TTS...");
     const englishPrompts = [
-        "Welcome to Voice OS. Press 1 for AI Assistant, 2 for Music, 3 for Podcasts, 4 for News, 7 for Featured Albums, 0 for Settings, or Pound anytime for voice commands.",
+        "Welcome to Voice OS. Press 1 for AI Assistant, 2 for Music, 3 for Podcasts, 4 for News, 6 for AI DJ by mood, 7 for Featured Albums, 0 for Settings, or Pound anytime for voice commands.",
         "Speak your command after the beep, then press pound.",
+        "AI DJ. What's your mood? Press 1 for happy, 2 for chill, 3 for energetic workout, 4 for romantic, 5 for sad and emotional, 6 for focus, 7 for party and dance, 8 for Israeli hits, 9 to surprise me, or Star for main menu. While playing, press 9 to skip a song.",
         "Featured Albums. Press 1 for Dua Lipa, 2 for Taylor Swift, 3 for Valhalla Calling, 4 for Alan Walker, 5 for Spotify Top Hits, 6 for Imagine Dragons, 7 for Ariana Grande, 8 for EDM and Pop Anthems, Star for main menu.",
         "Music Menu. Press 1 to search for a song, 2 for history, 3 for saved songs, 4 for playlists, 5 for search settings, Star for main menu.",
         "AI Assistant. Press 1 for a new chat, 2 to continue recent chat, 3 for saved chats, 4 for settings, 5 for live real-time call, Star for main menu.",
@@ -339,8 +340,9 @@ export async function warmupStaticPrompts() {
     ];
 
     const hebrewPrompts = [
-        "שלום. 1 לשיחה עם בינה מלאכותית, 2 למוזיקה, 3 לפודקאסטים, 4 לחדשות, 7 לאלבומים ולהיטים מובילים, 0 להגדרות, או סולמית בכל שלב לפקודה קולית.",
+        "שלום. 1 לשיחה עם בינה מלאכותית, 2 למוזיקה, 3 לפודקאסטים, 4 לחדשות, 6 לדי ג'יי חכם לפי מצב רוח, 7 לאלבומים ולהיטים מובילים, 0 להגדרות, או סולמית בכל שלב לפקודה קולית.",
         "אמור את הבקשה שלך לאחר הצפצוף, ולחץ סולמית.",
+        "די ג'יי חכם. מה מצב הרוח? 1 לשמח, 2 לרגוע, 3 לאנרגטי לאימון, 4 לרומנטי, 5 לעצוב ומרגש, 6 לריכוז, 7 למסיבה, 8 ללהיטים ישראליים, 9 להפתעה, או כוכבית לתפריט הראשי. בזמן ההשמעה, 9 מדלג לשיר הבא.",
         "אלבומים ולהיטים מובילים: 1 לדואה ליפה, 2 לטיילור סוויפט, 3 לואלהאלה קולינג, 4 לאלן ווקר, 5 ללהיטי ספוטיפיי, 6 לאימג'ין דראגונס, 7 לאריאנה גרנדה, 8 ללהיטי דאנס ופופ, כוכבית לתפריט הראשי.",
         "מוזיקה: 1 לחיפוש שיר, 2 להיסטוריה, 3 לשירים שמורים, 4 לפלייליסטים, 5 להגדרות, כוכבית לתפריט הראשי.",
         "שיחה עם בינה מלאכותית: 1 לשיחה חדשה, 2 להמשך שיחה מהיסטוריה, 3 לשיחות שמורות, 4 להגדרות, 5 לשיחה חיה בזמן אמת, כוכבית לתפריט הראשי.",

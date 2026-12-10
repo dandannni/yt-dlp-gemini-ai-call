@@ -81,7 +81,8 @@ router.all("/menu-action", async (req, res) => {
     const user = await getUser(caller);
     const isEn = user.settings?.language !== "he";
     const session = getChatSession(req.body.CallSid);
-    const key = req.body.Digits;
+    // "Continue where I left off" (/resume) jumps straight into "continue recent chat"
+    const key = req.query.resume === "1" ? "2" : req.body.Digits;
 
     console.log(`[Chat] 🔘 [Call: ${req.body.CallSid}] Chat menu key: "${key}"`);
 
