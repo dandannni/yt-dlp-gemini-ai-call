@@ -9,6 +9,7 @@ import {
     getUserTtsOptions
 } from "../services/tts.js";
 import { getPlayerSession } from "../services/player.js";
+import { consumePendingSongOffset } from "../services/resume.js";
 import { searchAndDownloadMusic, musicQueue, normalizeMusicQuery } from "../services/music.js";
 import { analyzeAudioIntent } from "../services/gemini.js";
 import { recordFailure } from "../services/logger.js";
@@ -278,7 +279,7 @@ router.all("/wait-loop", async (req, res) => {
         playerState.type = "music";
         playerState.title = task.query;
         playerState.fileUrl = task.url;
-        playerState.offset = 0;
+        playerState.offset = consumePendingSongOffset(req.body.CallSid); // 0 unless resuming a song
         playerState.isPaused = false;
         playerState.volume = 1.0;
         if (!task.keepPlaylist) {
@@ -291,6 +292,7 @@ router.all("/wait-loop", async (req, res) => {
     }
 
     if (task.status === "error" || (Date.now() - task.startTime > 35000)) {
+        consumePendingSongOffset(req.body.CallSid);
         console.warn(`[Music] ❌ [Call: ${req.body.CallSid}] Song resolution error or timeout: "${task.query}"`);
         const errPrompt = isEn ? "Could not find the song. Please try another search." : "שגיאה במציאת השיר. אנא נסה שוב.";
         await playInterruptible(r, errPrompt, `${CONFIG.BASE_URL}/music/menu`, {
