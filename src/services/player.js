@@ -667,8 +667,12 @@ export async function handlePlayerPlay(req, res) {
     });
     g.play(playUrl);
 
-    if (session.type === "podcast") {
-        // Defer prompt to /player-post-finish so 20-minute chunks can seamlessly auto-continue
+    const pl = session.playlist;
+    const playlistContinues = session.type === "music" && pl?.tracks?.length > 0
+        && ((pl.currentIndex || 0) + 1 < pl.tracks.length || pl.refillUrl);
+
+    if (session.type === "podcast" || playlistContinues) {
+        // Podcasts: defer prompt so chunks auto-continue. Playlists/AI DJ: go straight to the next song. to /player-post-finish so 20-minute chunks can seamlessly auto-continue
         r.redirect(`${CONFIG.BASE_URL}/player-post-finish`);
     } else {
         const finishMsg = isEn ? "Finished. Press 8 to save, or Star for menu." : "ההשמעה הסתיימה. לחץ 8 לשמירה, או כוכבית לתפריט.";
@@ -804,6 +808,10 @@ export async function handlePlayerAction(req, res) {
             const { searchAndDownloadMusic } = await import("./music.js");
             searchAndDownloadMusic(req.body.CallSid, nextTitle, { keepPlaylist: true });
             r.redirect(`${CONFIG.BASE_URL}/music/wait-loop`);
+            return res.type("text/xml").send(r.toString());
+        }
+        if (session.playlist.refillUrl) {
+            r.redirect(session.playlist.refillUrl);
             return res.type("text/xml").send(r.toString());
         }
     }
@@ -1039,8 +1047,13 @@ export async function handlePlayerPostFinish(req, res) {
                 }
 
                 const { searchAndDownloadMusic } = await import("./music.js");
-                searchAndDownloadMusic(req.body.CallSid, nextTitle);
+                searchAndDownloadMusic(req.body.CallSid, nextTitle, { keepPlaylist: true });
                 r.redirect(`${CONFIG.BASE_URL}/music/wait-loop`);
+                return res.type("text/xml").send(r.toString());
+            }
+            // Endless AI DJ: fetch another set for the same mood
+            if (session.playlist.refillUrl) {
+                r.redirect(session.playlist.refillUrl);
                 return res.type("text/xml").send(r.toString());
             }
         }

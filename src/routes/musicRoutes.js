@@ -285,7 +285,7 @@ router.all("/wait-loop", async (req, res) => {
         if (!task.keepPlaylist) {
             playerState.playlist = null;
         }
-        playerState.returnUrl = `${CONFIG.BASE_URL}/music/menu`;
+        playerState.returnUrl = (task.keepPlaylist && playerState.playlist?.returnUrl) || `${CONFIG.BASE_URL}/music/menu`;
 
         r.redirect(`${CONFIG.BASE_URL}/player-play`);
         return res.type("text/xml").send(r.toString());
@@ -294,6 +294,12 @@ router.all("/wait-loop", async (req, res) => {
     if (task.status === "error" || (Date.now() - task.startTime > 35000)) {
         consumePendingSongOffset(req.body.CallSid);
         console.warn(`[Music] ❌ [Call: ${req.body.CallSid}] Song resolution error or timeout: "${task.query}"`);
+        // Inside a playlist / AI DJ set: skip the broken song instead of stopping the music
+        if (task.keepPlaylist && getPlayerSession(req.body.CallSid).playlist?.tracks?.length > 0) {
+            musicQueue.delete(req.body.CallSid);
+            r.redirect(`${CONFIG.BASE_URL}/player-post-finish`);
+            return res.type("text/xml").send(r.toString());
+        }
         const errPrompt = isEn ? "Could not find the song. Please try another search." : "שגיאה במציאת השיר. אנא נסה שוב.";
         await playInterruptible(r, errPrompt, `${CONFIG.BASE_URL}/music/menu`, {
             voice: isEn ? user.settings?.english_voice : user.settings?.hebrew_voice
