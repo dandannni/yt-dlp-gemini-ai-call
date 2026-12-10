@@ -14,6 +14,7 @@ import { ensureYtDlpBinary } from "./src/services/music.js";
 import { attachMediaStreamServer } from "./src/services/liveCall.js";
 import { warmupWhatsNew, clearCallWelcome } from "./src/services/whatsNew.js";
 import { recordFailure, trackOutboundBytes, getFailureSummary, metrics } from "./src/services/logger.js";
+import { startKeepAlive } from "./src/services/keepAlive.js";
 
 // Core Services
 import {
@@ -54,7 +55,7 @@ app.use((req, res, next) => {
     }
 
     const isAudioPath = req.path.startsWith("/audio") || req.path.startsWith("/tracks") || req.path === "/stream-audio" || (req.path.startsWith("/music/") && req.path.endsWith(".mp3"));
-    const isHealthPath = req.path === "/health" || req.path === "/" || req.path === "/favicon.ico";
+    const isHealthPath = req.path === "/health" || req.path === "/ping" || req.path === "/" || req.path === "/favicon.ico";
     const isAppPath = req.path === "/app" || req.path.startsWith("/app/");
     const callSid = req.body?.CallSid || req.query?.callSid || null;
     if (isAudioPath) {
@@ -109,6 +110,12 @@ app.use((req, res, next) => {
 // ------------------------------------------------------------------------------
 app.get("/", (req, res) => {
     res.send("🚀 Voice OS v10.1 Low-Bandwidth Online! Connected and ready.");
+});
+
+// Lightweight keep-alive target for the self-ping and external uptime pingers.
+// Does no DB or telemetry work, and is excluded from request logging.
+app.get("/ping", (req, res) => {
+    res.set("Cache-Control", "no-store").type("text/plain").send("ok");
 });
 
 app.get("/health", (req, res) => {
@@ -328,6 +335,7 @@ async function startServer() {
         console.log(`====================================================`);
         warmupStaticPrompts().catch(() => {});
         warmupWhatsNew().catch(() => {});
+        startKeepAlive();
         ensureYtDlpBinary().catch((err) => console.warn("[Startup] yt-dlp binary check:", err.message));
         // NOTE: Startup podcast bulk-downloading removed to prevent Render 512MB OOM crashes and 5GB bandwidth exhaustion!
         // Podcasts now stream on-demand in 0.14s at 20kbps directly via FFmpeg HTTP Range / pipe!
