@@ -16,6 +16,7 @@ npm-debug.log*
 
 # Local notes/backups
 *.txt
+!requirements.txt
 
 # Downloaded music & audio files (keep Git repository light and clean)
 *.mp3

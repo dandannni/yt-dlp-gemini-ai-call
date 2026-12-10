@@ -73,7 +73,16 @@ export const CONFIG = {
     GEMINI_KEYS: collectGeminiKeys(),
     // Admin secret for /admin/* endpoints. No hardcoded fallback: if neither is set, admin endpoints are disabled.
     ADMIN_SECRET: (process.env.ADMIN_SECRET || process.env.TWILIO_AUTH_TOKEN || "").trim(),
-    MONGODB_URI: (process.env.MONGODB_URI || "").trim()
+    MONGODB_URI: (process.env.MONGODB_URI || "").trim(),
+    // Song cache: songs you play often are saved as small phone-quality MP3s (~0.7 MB per song)
+    // so they start instantly and keep working when yt-dlp breaks.
+    SONG_CACHE: {
+        ENABLED: process.env.SONG_CACHE_ENABLED !== "false",
+        MIN_PLAYS: Math.max(1, Number(process.env.SONG_CACHE_MIN_PLAYS) || 2),     // cache a song on its 2nd play
+        DISK_MB: Math.max(10, Number(process.env.SONG_CACHE_DISK_MB) || 150),      // fast local copy (wiped when Render restarts)
+        GRIDFS_MB: Math.max(0, Number(process.env.SONG_CACHE_GRIDFS_MB ?? 150)),   // durable copy in MongoDB Atlas (free tier is 512 MB); 0 turns it off
+        MAX_SECONDS: Math.max(60, Number(process.env.SONG_CACHE_MAX_SECONDS) || 900) // skip anything longer (mixes, albums)
+    }
 };
 
 if (!fs.existsSync(CONFIG.DOWNLOAD_DIR)) {
