@@ -77,6 +77,11 @@ function saveLocalDB() {
     }
 }
 
+/** The connected MongoDB database, or null when running on the local JSON store. */
+export function getMongoDb() {
+    return isMongoConnected && dbInstance ? dbInstance : null;
+}
+
 export function getDatabaseStatus() {
     return { mongoConnected: isMongoConnected };
 }
@@ -709,6 +714,8 @@ export async function listGridFSTracks() {
             filename: d.filename,
             length: d.length || 0,
             uploadDate: d.uploadDate ? new Date(d.uploadDate).toISOString() : null,
+            title: d.metadata?.title || null,
+            songCache: Boolean(d.metadata?.songCache),
             source: "gridfs"
         }));
     }

@@ -1,22 +1,32 @@
-FROM node:20-slim
+# Pinned base image: Node 22 LTS on Debian 13 (trixie, ships Python 3.13).
+# Node 20 reached end of life in April 2026. Node also doubles as the JavaScript
+# runtime yt-dlp needs to solve YouTube's player challenges.
+FROM node:22-trixie-slim
 
-# Install system dependencies: Python, pip, FFmpeg, curl, and build-essential
+# System tools: Python + pip for yt-dlp / edge-tts, FFmpeg for audio transcoding.
 RUN apt-get update && \
-    apt-get install -y python3 python3-pip ffmpeg curl build-essential && \
-    apt-get clean
+    apt-get install -y --no-install-recommends python3 python3-pip ffmpeg ca-certificates && \
+    apt-get clean && rm -rf /var/lib/apt/lists/*
 
-# Install free Edge TTS, yt-dlp python dependencies, and curl-cffi for browser TLS impersonation
-RUN pip config set global.break-system-packages true && \
-    pip install --no-cache-dir -U edge-tts "yt-dlp[default]" curl-cffi
+# Python tools, every version pinned in requirements.txt (yt-dlp, yt-dlp-ejs, edge-tts, curl-cffi...).
+#
+# Upgrading yt-dlp: when songs stop resolving, bump yt-dlp (and yt-dlp-ejs) in
+# requirements.txt to the latest release from https://pypi.org/project/yt-dlp/
+# and redeploy. Nothing upgrades on its own anymore, so a deploy never breaks
+# because of a surprise nightly build.
+COPY requirements.txt ./
+RUN pip install --no-cache-dir --break-system-packages -r requirements.txt && \
+    yt-dlp --version
 
-# Install latest yt-dlp nightly binary
-RUN curl -L https://github.com/yt-dlp/yt-dlp-nightly-builds/releases/latest/download/yt-dlp -o /usr/local/bin/yt-dlp && \
-    chmod a+rx /usr/local/bin/yt-dlp
+# YouTube now needs a JavaScript runtime. yt-dlp only enables Deno by default,
+# so point it at the Node binary that is already in this image.
+RUN printf -- '--js-runtimes node\n' > /etc/yt-dlp.conf
 
 WORKDIR /app
 
-COPY package*.json ./
-RUN npm install
+# Exact Node dependency tree from package-lock.json.
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev
 
 COPY . .
 
