@@ -79,6 +79,19 @@ export function youtubeArgs(clientArgs = [], attempt = 0) {
         : ["--cookies", cookiePath, "--extractor-args", "youtube:player_client=tv,mweb"];
 }
 
+// yt-dlp starts a node child to solve YouTube's JS challenge. Killing only yt-dlp leaves that
+// node process eating the tiny Render CPU, which made the SoundCloud fallback take 24s.
+// So YouTube lookups run in their own process group and the whole group is killed.
+function spawnYtDlpGroup(args) {
+    return spawn(getYtDlpBinary(), args, { detached: true });
+}
+
+function killProcessGroup(child) {
+    try { process.kill(-child.pid, "SIGKILL"); } catch (_) {
+        try { child.kill("SIGKILL"); } catch (_) {}
+    }
+}
+
 function isFallbackClient(clientArgs = []) {
     return clientArgs.some(a => typeof a === "string" && a.includes("embedded"));
 }
@@ -116,11 +129,11 @@ export async function resolveYouTubeAudioStream(videoUrl) {
                     "-g",
                     videoUrl
                 ];
-                const child = spawn(getYtDlpBinary(), args);
+                const child = spawnYtDlpGroup(args);
                 let out = "";
                 let err = "";
                 const timer = setTimeout(() => {
-                    try { child.kill("SIGKILL"); } catch (_) {}
+                    killProcessGroup(child);
                     reject(new Error("yt-dlp timeout"));
                 }, 14000);
                 child.stdout.on("data", d => { out += d.toString(); });
@@ -249,14 +262,16 @@ function extractStreamUrl(searchQuery, clientArgs = ["--extractor-args", "youtub
             searchArg
         ];
 
-        const child = spawn(getYtDlpBinary(), args);
-        // A blocked YouTube can hang on retries; give up so the SoundCloud fallback still has time
-        const killTimer = setTimeout(() => {
-            try { child.kill("SIGKILL"); } catch (_) {}
-            reject(new Error(YOUTUBE_TIMEOUT_MESSAGE));
-        }, YOUTUBE_LOOKUP_TIMEOUT_MS);
+        const child = spawnYtDlpGroup(args);
         let stdout = "";
         let stderr = "";
+        // A blocked YouTube can hang on retries; give up so the SoundCloud fallback still has time
+        const killTimer = setTimeout(() => {
+            killProcessGroup(child);
+            const lastLine = (stderr || "").trim().split(/\r?\n/).filter(Boolean).pop() || "no output";
+            console.warn(`[Music] ⏱️ YouTube lookup killed after ${Math.round(youtubeLookupTimeoutMs() / 1000)}s. Last yt-dlp line: ${lastLine.slice(0, 160)}`);
+            reject(new Error(YOUTUBE_TIMEOUT_MESSAGE));
+        }, youtubeLookupTimeoutMs());
 
         child.stdout.on("data", (chunk) => {
             stdout += chunk.toString();
@@ -743,6 +758,11 @@ export function searchSourceFromSettings(settings) {
 // for a while, so each song doesn't wait on YouTube timing out again.
 const YOUTUBE_RETRY_AFTER_MS = 10 * 60 * 1000;
 const YOUTUBE_LOOKUP_TIMEOUT_MS = 10000;
+// Signed-in (cookie) lookups must solve YouTube's JS challenge, which is slow on a small CPU
+const YOUTUBE_COOKIE_LOOKUP_TIMEOUT_MS = 25000;
+function youtubeLookupTimeoutMs() {
+    return getYouTubeCookiePath() ? YOUTUBE_COOKIE_LOOKUP_TIMEOUT_MS : YOUTUBE_LOOKUP_TIMEOUT_MS;
+}
 const YOUTUBE_TIMEOUT_MESSAGE = "YouTube lookup timed out";
 let youtubeDownUntil = 0;
 
@@ -868,10 +888,10 @@ export async function searchAndDownloadMusic(callSid, query, options = {}) {
 
     const tryYouTubeTiers = async () => {
         try {
-            console.log(`[Music] 🔄 [Call: ${callSid}] Trying YouTube iOS/Android client for "${cleanQuery}"...`);
+            console.log(`[Music] 🔄 [Call: ${callSid}] Trying YouTube (${getYouTubeCookiePath() ? "signed in with cookies" : "iOS/Android client"}) for "${cleanQuery}"...`);
             resolved = await extractStreamUrl(cleanQuery, ["--extractor-args", "youtube:player_client=ios,android,tv"]);
         } catch (e2) {
-            console.warn(`[Music] ⚠️ YouTube (iOS/Android) failed: ${e2.message}`);
+            console.warn(`[Music] ⚠️ YouTube (${getYouTubeCookiePath() ? "signed in" : "iOS/Android"}) failed: ${e2.message}`);
             // A hanging YouTube will hang again; leave the time for the other source
             if (e2.message === YOUTUBE_TIMEOUT_MESSAGE) return false;
         }
@@ -890,7 +910,16 @@ export async function searchAndDownloadMusic(callSid, query, options = {}) {
         await trySoundCloud();
         await tryYouTube();
     } else if (source === "youtube") {
+        // Signed-in YouTube can take up to 25s, so SoundCloud is fetched at the same time as a
+        // backup: the caller never waits for YouTube to fail and then for SoundCloud on top.
+        const soundCloudBackup = getYouTubeCookiePath()
+            ? extractSoundCloudStream(cleanQuery).catch(() => null)
+            : null;
         await tryYouTube();
+        if (!resolved && soundCloudBackup) {
+            resolved = await soundCloudBackup;
+            if (resolved) console.log(`[Music] 🔁 [Call: ${callSid}] Using SoundCloud backup for "${cleanQuery}"`);
+        }
         await trySoundCloud();
         // Not found anywhere: the song is probably missing, not YouTube being blocked
         if (!resolved) youtubeDownUntil = 0;

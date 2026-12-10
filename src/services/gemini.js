@@ -703,7 +703,8 @@ If the audio contains only silence, background noise, or no recognizable speech,
 }
 
 // Fast, free-tier, audio + tool capable models for the voice router, fastest first.
-export const ROUTER_MODELS = ["gemini-2.5-flash-lite", "gemini-2.5-flash"];
+// gemini-2.5-flash-lite returned 404 for audio + tools on these keys, so 2.5 Flash goes first.
+export const ROUTER_MODELS = ["gemini-2.5-flash", "gemini-2.5-flash-lite"];
 const ROUTER_CALL_TIMEOUT_MS = 5000;
 const ROUTER_TOTAL_BUDGET_MS = 9000;
 
