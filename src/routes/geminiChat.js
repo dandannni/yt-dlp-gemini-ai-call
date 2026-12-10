@@ -709,8 +709,8 @@ router.all("/settings", async (req, res) => {
     console.log(`[Settings] ⚙️ [Call: ${req.body.CallSid}] Opening Settings Menu`);
 
     const prompt = isEn
-        ? "Settings. 1 English voice, 2 AI model, 3 persona style, 4 speech speed, 5 language, 6 Hebrew voice, 7 podcast speed, 8 Google search on or off, 9 what's new announcement, 0 to hear your current settings, Star to return."
-        : "הגדרות. 1 קול בעברית, 2 מודל בינה מלאכותית, 3 סגנון שיחה, 4 קצב דיבור, 5 שפה, 6 קול באנגלית, 7 מהירות פודקאסטים, 8 חיפוש גוגל פועל או כבוי, 9 הודעת מה חדש, 0 לשמיעת ההגדרות הנוכחיות, כוכבית לחזרה.";
+        ? "Settings. 1 English voice, 2 AI model, 3 persona style, 4 speech speed, 5 language, 6 Hebrew voice, 7 podcast speed, 8 Google search on or off, 9 to turn the what's new call opener on or off, 0 to hear your current settings, Star to return."
+        : "הגדרות. 1 קול בעברית, 2 מודל בינה מלאכותית, 3 סגנון שיחה, 4 קצב דיבור, 5 שפה, 6 קול באנגלית, 7 מהירות פודקאסטים, 8 חיפוש גוגל פועל או כבוי, 9 להפעלה או כיבוי של הודעת מה חדש בתחילת השיחה, 0 לשמיעת ההגדרות הנוכחיות, כוכבית לחזרה.";
 
     await gatherPlayOrSay(
         r,
@@ -857,8 +857,8 @@ router.all("/settings-action", async (req, res) => {
         await setWhatsNewEnabled(nextFlag);
         console.log(`[Settings] What's new announcement turned ${nextFlag ? "on" : "off"}`);
         return say(nextFlag
-            ? (isEn ? "What's new announcement turned on." : "הודעת מה חדש הופעלה.")
-            : (isEn ? "What's new announcement turned off." : "הודעת מה חדש כובתה."));
+            ? (isEn ? "What's new is on. Calls will open with the latest Osim Historia episode and top headline." : "הודעת מה חדש הופעלה. השיחות ייפתחו בפרק האחרון של עושים היסטוריה ובכותרת המרכזית.")
+            : (isEn ? "What's new is off. Calls will go straight to the main menu." : "הודעת מה חדש כובתה. השיחות יעברו ישר לתפריט הראשי."));
     }
 
     if (key === "0") {
