@@ -1,4 +1,5 @@
 import fs from "fs";
+import path from "path";
 
 // Load .env natively in Node 20+ without requiring external package
 try {
@@ -70,7 +71,9 @@ export const CONFIG = {
         "+972583230268"
     ],
     GEMINI_KEYS: collectGeminiKeys(),
-    MONGODB_URI: process.env.MONGODB_URI !== undefined ? process.env.MONGODB_URI : "mongodb+srv://daniellevyil_db_user:7vR9tmgRNhnsVKnu@cluster0.4puoaho.mongodb.net"
+    // Admin secret for /admin/* endpoints. No hardcoded fallback: if neither is set, admin endpoints are disabled.
+    ADMIN_SECRET: (process.env.ADMIN_SECRET || process.env.TWILIO_AUTH_TOKEN || "").trim(),
+    MONGODB_URI: (process.env.MONGODB_URI || "").trim()
 };
 
 if (!fs.existsSync(CONFIG.DOWNLOAD_DIR)) {
@@ -79,6 +82,21 @@ if (!fs.existsSync(CONFIG.DOWNLOAD_DIR)) {
     } catch (e) {
         console.error("Failed to create DOWNLOAD_DIR:", e.message);
     }
+}
+
+/**
+ * Resolve a user-supplied file name inside baseDir without allowing path traversal.
+ * Returns the absolute path, or null if the name is not a plain file name.
+ */
+export function resolveSafeFilePath(baseDir, rawName) {
+    const name = String(rawName ?? "");
+    if (!name || name.length > 200 || /[\\/\0]/.test(name) || name === "." || name === ".." || name !== path.basename(name)) {
+        return null;
+    }
+    const root = path.resolve(baseDir);
+    const full = path.resolve(root, name);
+    if (path.dirname(full) !== root) return null;
+    return full;
 }
 
 export function isHebrewText(text) {

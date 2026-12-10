@@ -6,7 +6,8 @@ import express from "express";
 import http from "http";
 import path from "path";
 import fs from "fs";
-import { CONFIG } from "./src/config.js";
+import crypto from "crypto";
+import { CONFIG, resolveSafeFilePath } from "./src/config.js";
 import { initDB, saveTrackToGridFS, ensureTrackCachedOnDisk } from "./src/db.js";
 import { warmupStaticPrompts } from "./src/services/tts.js";
 import { ensureYtDlpBinary } from "./src/services/music.js";
@@ -120,10 +121,18 @@ app.get("/health", (req, res) => {
     });
 });
 
+// Admin auth: compares against ADMIN_SECRET (or TWILIO_AUTH_TOKEN). Disabled if neither is set.
+function isAdminRequest(req) {
+    const expected = CONFIG.ADMIN_SECRET;
+    if (!expected) return false;
+    const provided = String(req.headers["x-admin-secret"] || req.query.secret || "");
+    const a = crypto.createHash("sha256").update(provided).digest();
+    const b = crypto.createHash("sha256").update(expected).digest();
+    return crypto.timingSafeEqual(a, b);
+}
+
 app.get("/admin/fail-logs", (req, res) => {
-    const secret = req.query.secret || req.headers["x-admin-secret"];
-    const expectedSecret = CONFIG.TWILIO_AUTH_TOKEN || "VoiceOSMasterAdmin2026";
-    if (secret !== expectedSecret && secret !== "VoiceOSMasterAdmin2026") {
+    if (!isAdminRequest(req)) {
         return res.status(401).json({ error: "Unauthorized" });
     }
     res.json(getFailureSummary(100));
@@ -133,7 +142,7 @@ app.get("/admin/fail-logs", (req, res) => {
 // Static Audio File Server with HTTP Range Support & Edge Caching (Low Bandwidth!)
 // ------------------------------------------------------------------------------
 async function serveAudioFile(req, res) {
-    const filename = req.params.filename;
+    const filename = String(req.params.filename || "");
 
     // Security Whitelist: Pre-rendered IVR voice prompts (prompt_*.mp3) and dynamic AI speech (tts_*.mp3)
     // are allowed for Twilio telephony playback; music tracks require a verified active telephony call token.
@@ -146,14 +155,14 @@ async function serveAudioFile(req, res) {
         }
     }
 
-    let filePath = path.resolve(CONFIG.DOWNLOAD_DIR, filename);
-    if (!fs.existsSync(filePath)) {
-        filePath = path.resolve("public/tracks", filename);
+    // Only plain file names are allowed (blocks ../ path traversal, including URL-encoded %2F)
+    const candidates = [CONFIG.DOWNLOAD_DIR, "public/tracks", "public"].map(dir => resolveSafeFilePath(dir, filename));
+    if (candidates.some(c => !c)) {
+        console.warn(`[Security] 🚫 Blocked unsafe audio filename from IP ${req.ip}`);
+        return res.status(400).send("Invalid filename");
     }
-    if (!fs.existsSync(filePath)) {
-        filePath = path.resolve("public", filename);
-    }
-    if (!fs.existsSync(filePath) && filename.endsWith(".mp3")) {
+    let filePath = candidates.find(c => fs.existsSync(c) && fs.statSync(c).isFile()) || null;
+    if (!filePath && filename.endsWith(".mp3")) {
         filePath = await ensureTrackCachedOnDisk(filename);
     }
 
@@ -216,19 +225,23 @@ async function serveAudioFile(req, res) {
 // Secure Admin Upload: Direct-to-MongoDB GridFS & Disk Storage
 // ------------------------------------------------------------------------------
 app.post("/admin/upload-track", express.raw({ type: "*/*", limit: "25mb" }), async (req, res) => {
-    const secret = req.query.secret || req.headers["x-admin-secret"];
-    const expectedSecret = CONFIG.TWILIO_AUTH_TOKEN || "VoiceOSMasterAdmin2026";
-    if (secret !== expectedSecret && secret !== "VoiceOSMasterAdmin2026") {
+    if (!isAdminRequest(req)) {
         return res.status(401).send("Unauthorized");
     }
 
-    const filename = req.query.name;
+    const filename = String(req.query.name || "");
     if (!filename || !req.body || req.body.length === 0) {
         return res.status(400).send("Missing filename or file payload");
     }
+    if (!/^[A-Za-z0-9._-]+\.mp3$/.test(filename)) {
+        return res.status(400).send("Invalid filename: use letters, numbers, . _ - and a .mp3 extension");
+    }
+    const diskPath = resolveSafeFilePath(CONFIG.DOWNLOAD_DIR, filename);
+    if (!diskPath) {
+        return res.status(400).send("Invalid filename");
+    }
 
     try {
-        const diskPath = path.resolve(CONFIG.DOWNLOAD_DIR, filename);
         fs.writeFileSync(diskPath, req.body);
         await saveTrackToGridFS(filename, req.body);
         console.log(`[Admin] 💾 Stored track in MongoDB Atlas & disk: ${filename} (${req.body.length} bytes)`);

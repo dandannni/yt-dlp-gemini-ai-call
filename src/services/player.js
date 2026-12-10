@@ -4,7 +4,7 @@ import path from "path";
 import fs from "fs";
 import crypto from "crypto";
 import twilio from "twilio";
-import { CONFIG } from "../config.js";
+import { CONFIG, resolveSafeFilePath } from "../config.js";
 import { gatherPlayOrSay, playMessage, getUserTtsOptions } from "./tts.js";
 import { resolveDirectAudioUrl } from "./podcasts.js";
 import { getSimilarSongs, transcribeAudio } from "./gemini.js";
@@ -20,7 +20,8 @@ import {
 import { recordFailure, trackOutboundBytes } from "./logger.js";
 
 const VoiceResponse = twilio.twiml.VoiceResponse;
-const STREAM_SECRET = CONFIG.TWILIO_AUTH_TOKEN || "voice-os-telephony-security-secret";
+// Random per-process fallback so tokens cannot be forged with a known string if TWILIO_AUTH_TOKEN is unset
+const STREAM_SECRET = CONFIG.TWILIO_AUTH_TOKEN || crypto.randomBytes(32).toString("hex");
 const CHROME_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
 
 // Podcast chunks: 60s for uncached first/seek play (~4.5s encode on Render free CPU)
@@ -383,11 +384,14 @@ export async function handleStreamAudio(req, res) {
     if (fileUrl.includes("/audio/") || fileUrl.includes("/music/") || fileUrl.includes("/tracks/")) {
         const parts = fileUrl.split("/audio/")[1] || fileUrl.split("/music/")[1] || fileUrl.split("/tracks/")[1];
         if (parts) {
-            const cleanPart = parts.split("?")[0];
-            const candidate1 = path.resolve(CONFIG.DOWNLOAD_DIR, cleanPart);
-            const candidate2 = path.resolve("public/tracks", cleanPart);
-            const candidate3 = path.resolve("public", cleanPart);
-            if (fs.existsSync(candidate1)) {
+            let cleanPart = parts.split("?")[0];
+            try { cleanPart = decodeURIComponent(cleanPart); } catch (_) {}
+            const candidate1 = resolveSafeFilePath(CONFIG.DOWNLOAD_DIR, cleanPart);
+            const candidate2 = resolveSafeFilePath("public/tracks", cleanPart);
+            const candidate3 = resolveSafeFilePath("public", cleanPart);
+            if (!candidate1 || !candidate2 || !candidate3) {
+                // Unsafe file name (path traversal attempt): ignore local lookup
+            } else if (fs.existsSync(candidate1)) {
                 localFilePath = candidate1;
             } else if (fs.existsSync(candidate2)) {
                 localFilePath = candidate2;

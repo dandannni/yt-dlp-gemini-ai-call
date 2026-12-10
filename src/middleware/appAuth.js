@@ -65,7 +65,8 @@ function getBootstrapPin() {
     const envPin = (process.env.ADMIN_PIN || "").trim();
     if (envPin) return { pin: envPin, source: "ADMIN_PIN" };
 
-    return { pin: "45113dyl", source: "BOOTSTRAP_DEFAULT" };
+    // No hardcoded default: set ADMIN_PIN on the server to log in the first time.
+    return null;
 }
 
 export function isAuthorizedPhone(phone) {
@@ -89,6 +90,10 @@ export async function verifyLoginPin(normalizedPhone, pin) {
     // Bootstrap fallback is active only when NO hashed PIN exists in DB yet
     if (Object.keys(pins).length === 0) {
         const boot = getBootstrapPin();
+        if (!boot) {
+            console.warn("[Auth] ⚠️ No PIN stored and ADMIN_PIN is not set. Set ADMIN_PIN to enable first login.");
+            return false;
+        }
         return safeStringEqual(cleanPin, boot.pin);
     }
 
