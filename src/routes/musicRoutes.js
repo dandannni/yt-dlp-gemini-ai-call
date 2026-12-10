@@ -266,7 +266,7 @@ router.all("/wait-loop", async (req, res) => {
     const caller = req.body.From;
     const user = await getUser(caller);
     const isEn = user.settings?.language !== "he";
-    const task = musicQueue.get(req.body.CallSid);
+    let task = musicQueue.get(req.body.CallSid);
 
     if (!task) {
         r.redirect(`${CONFIG.BASE_URL}/music/menu`);
@@ -277,6 +277,8 @@ router.all("/wait-loop", async (req, res) => {
     for (let i = 0; i < 10; i++) {
         if (task.status === "done" || task.status === "error") break;
         await new Promise(resolve => setTimeout(resolve, 250));
+        // searchAndDownloadMusic replaces the queue entry when it finishes, so re-read it
+        task = musicQueue.get(req.body.CallSid) || task;
     }
 
     if (task.status === "done") {
