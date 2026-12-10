@@ -19,7 +19,7 @@ const VoiceResponse = twilio.twiml.VoiceResponse;
  */
 const DJ_SET_SIZE = 12;
 const DJ_CACHE_MS = 6 * 60 * 60 * 1000;
-const DJ_GEMINI_TIMEOUT_MS = 7000;
+const DJ_GEMINI_TIMEOUT_MS = 5000;
 
 export const DJ_MOODS = {
     "1": {
