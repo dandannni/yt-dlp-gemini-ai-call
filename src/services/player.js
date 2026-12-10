@@ -533,8 +533,11 @@ export async function handleStreamAudio(req, res) {
 
     let bytesSent = 0;
     let clientAborted = false;
+    let firstByteMs = null;
+    console.log(`[Stream] ▶️ Live FFmpeg stream start (call=${callSid}, type=${session.type}, local=${Boolean(localFilePath)}, ua="${(req.get("user-agent") || "").slice(0, 60)}", range=${req.get("range") || "none"})`);
     const child = spawn("ffmpeg", ffmpegArgs);
     child.stdout.on("data", (chunk) => {
+        if (firstByteMs === null) firstByteMs = Date.now() - reqStart;
         bytesSent += chunk.length;
         trackOutboundBytes(chunk.length);
     });
@@ -549,7 +552,7 @@ export async function handleStreamAudio(req, res) {
         if (!res.writableEnded) {
             clientAborted = true;
             const ms = Date.now() - reqStart;
-            console.warn(`[Stream] ⚠️ Client aborted live FFmpeg stream after ${ms}ms (${bytesSent} bytes sent)`);
+            console.warn(`[Stream] ⚠️ Client aborted live FFmpeg stream after ${ms}ms (${bytesSent} bytes sent, first byte at ${firstByteMs ?? "never"}ms, ~${Math.round(bytesSent / 3000)}s of audio). FFmpeg said: ${stderrBuf.replace(/\s+/g, " ").slice(-300) || "(nothing)"}`);
             recordFailure("STREAM_ABORT", `Live stream closed early after ${ms}ms`, { callSid, path: req.originalUrl, detail: `bytes=${bytesSent}` });
         }
         try { child.kill("SIGKILL"); } catch (e) {}
@@ -970,6 +973,8 @@ export async function handlePlayerPostFinish(req, res) {
     const returnDest = session.returnUrl || `${CONFIG.BASE_URL}/twiml`;
 
     // The audio has ended by the time we get here
+    const playedMs = session.startTime ? Date.now() - session.startTime : null;
+    console.log(`[Player] ⏹️ [Call: ${req.body.CallSid}] post-finish: digits=${key ?? "none"}, afterPrompt=${Boolean(req.query.afterPrompt)}, ${playedMs !== null ? `${(playedMs / 1000).toFixed(1)}s after play started` : "no play start"}, callStatus=${req.body.CallStatus || "?"}, type=${session.type}, title="${session.title || session.query || ""}"`);
     session.isPlaying = false;
     if (session.type === "music" && !session.songFinished) {
         session.songFinished = true;
