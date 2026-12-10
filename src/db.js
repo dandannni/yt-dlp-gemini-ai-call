@@ -1,7 +1,7 @@
 import fs from "fs";
 import path from "path";
 import { MongoClient, GridFSBucket, ObjectId } from "mongodb";
-import { CONFIG, normalizePhone } from "./config.js";
+import { CONFIG, normalizePhone, resolveSafeFilePath } from "./config.js";
 
 const LOCAL_DB_FILE = process.env.LOCAL_DB_FILE || "bot_database.json";
 let mongoClient = null;
@@ -819,14 +819,17 @@ export async function isTrackInGridFS(filename) {
 }
 
 export async function ensureTrackCachedOnDisk(filename) {
+    // Only plain file names are allowed (blocks ../ path traversal)
+    const diskPath = resolveSafeFilePath(CONFIG.DOWNLOAD_DIR, filename);
+    const publicPath = resolveSafeFilePath("public/tracks", filename);
+    if (!diskPath || !publicPath) return null;
+
     // 1. Check local /tmp or CONFIG.DOWNLOAD_DIR
-    const diskPath = path.resolve(CONFIG.DOWNLOAD_DIR, filename);
     if (fs.existsSync(diskPath) && fs.statSync(diskPath).size > 50000) {
         return diskPath;
     }
 
     // 2. Check public/tracks if running locally
-    const publicPath = path.resolve("public/tracks", filename);
     if (fs.existsSync(publicPath) && fs.statSync(publicPath).size > 50000) {
         return publicPath;
     }
