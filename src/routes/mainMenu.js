@@ -38,11 +38,11 @@ router.all("/twiml", async (req, res) => {
     const whatsNew = whatsNewActive ? await getWhatsNewSegments(req.body.CallSid, user, isEn) : [];
     const menuPrompt = whatsNew.length > 0
         ? (isEn
-            ? "Press 1 for AI Assistant, 2 for Music, 3 for Podcasts, 4 for News, 7 for Featured Albums, 0 for Settings, or Pound anytime for voice commands."
-            : "לחץ 1 לבינה מלאכותית, 2 למוזיקה, 3 לפודקאסטים, 4 לחדשות, 7 לאלבומים מובילים, 0 להגדרות, או סולמית בכל שלב לפקודה קולית.")
+            ? "Press 1 for AI Assistant, 2 for Music, 3 for Podcasts, 4 for News, 6 for AI DJ by mood, 7 for Featured Albums, 0 for Settings, or Pound anytime for voice commands."
+            : "לחץ 1 לבינה מלאכותית, 2 למוזיקה, 3 לפודקאסטים, 4 לחדשות, 6 לדי ג'יי חכם לפי מצב רוח, 7 לאלבומים מובילים, 0 להגדרות, או סולמית בכל שלב לפקודה קולית.")
         : (isEn
-            ? "Welcome to Voice OS. Press 1 for AI Assistant, 2 for Music, 3 for Podcasts, 4 for News, 7 for Featured Albums, 0 for Settings, or Pound anytime for voice commands."
-            : "שלום. 1 לשיחה עם בינה מלאכותית, 2 למוזיקה, 3 לפודקאסטים, 4 לחדשות, 7 לאלבומים ולהיטים מובילים, 0 להגדרות, או סולמית בכל שלב לפקודה קולית.");
+            ? "Welcome to Voice OS. Press 1 for AI Assistant, 2 for Music, 3 for Podcasts, 4 for News, 6 for AI DJ by mood, 7 for Featured Albums, 0 for Settings, or Pound anytime for voice commands."
+            : "שלום. 1 לשיחה עם בינה מלאכותית, 2 למוזיקה, 3 לפודקאסטים, 4 לחדשות, 6 לדי ג'יי חכם לפי מצב רוח, 7 לאלבומים ולהיטים מובילים, 0 להגדרות, או סולמית בכל שלב לפקודה קולית.");
 
     const segments = [
         ...whatsNew,
@@ -94,6 +94,9 @@ router.all("/main-menu-router", async (req, res) => {
             break;
         case "4":
             r.redirect(`${CONFIG.BASE_URL}/news/menu`);
+            break;
+        case "6":
+            r.redirect(`${CONFIG.BASE_URL}/dj/menu`);
             break;
         case "7":
             r.redirect(`${CONFIG.BASE_URL}/albums/menu`);

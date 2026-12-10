@@ -900,15 +900,7 @@ async function runGeminiSingleTurn(prompt, preferredModel = "gemini-2.5-flash", 
     return res.ok ? res.value : null;
 }
 
-/**
- * AI DJ: Returns an array of 5 similar playable tracks ("Artist - Title") for a given song
- */
-export async function getSimilarSongs(currentSong, count = 5, preferredModel = "gemini-2.5-flash") {
-    if (!currentSong) return [];
-    const prompt = `Give me ${count} real, popular songs with a very similar genre, mood, and tempo to "${currentSong}".
-Output strictly a JSON array of strings in "Artist - Song Title" format (example: ["Artist - Song 1", "Artist - Song 2"]). No markdown, no explanations.`;
-
-    const raw = await runGeminiSingleTurn(prompt, preferredModel, false);
+function parseSongList(raw, count) {
     if (!raw) return [];
     try {
         const jsonMatch = raw.match(/\[[\s\S]*\]/);
@@ -928,6 +920,35 @@ Output strictly a JSON array of strings in "Artist - Song Title" format (example
         .map(l => l.replace(/^\s*\d+[\.\)]\s*/, "").replace(/[*_`#"-]+\s*/, "").trim())
         .filter(l => l.length > 2)
         .slice(0, count);
+}
+
+/**
+ * AI DJ: Returns an array of 5 similar playable tracks ("Artist - Title") for a given song
+ */
+export async function getSimilarSongs(currentSong, count = 5, preferredModel = "gemini-2.5-flash") {
+    if (!currentSong) return [];
+    const prompt = `Give me ${count} real, popular songs with a very similar genre, mood, and tempo to "${currentSong}".
+Output strictly a JSON array of strings in "Artist - Song Title" format (example: ["Artist - Song 1", "Artist - Song 2"]). No markdown, no explanations.`;
+
+    const raw = await runGeminiSingleTurn(prompt, preferredModel, false);
+    return parseSongList(raw, count);
+}
+
+/**
+ * AI DJ by mood: Returns `count` well-known, high-quality songs ("Artist - Title") that fit a mood.
+ * Uses the cheapest model tier and no search grounding, so one call costs a fraction of a cent.
+ */
+export async function getMoodSongs(moodDescription, count = 12, exclude = [], preferredModel = "gemini-2.5-flash-lite") {
+    if (!moodDescription) return [];
+    const avoid = exclude.length > 0
+        ? `\nDo NOT include any of these (already played): ${JSON.stringify(exclude.slice(-40))}.`
+        : "";
+    const prompt = `You are a top radio DJ. Pick ${count} songs for this mood: "${moodDescription}".
+Rules: only real, well-known, high-quality songs by established artists (chart hits, multi-platinum, or widely acclaimed classics, roughly 100M+ streams). Official studio versions only: no remixes, covers, live, sped-up, slowed, or karaoke versions. Mix eras and artists, at most 2 songs per artist, and order them so the energy flows well.${avoid}
+Output strictly a JSON array of strings in "Artist - Song Title" format. No markdown, no explanations.`;
+
+    const raw = await runGeminiSingleTurn(prompt, preferredModel, false);
+    return parseSongList(raw, count);
 }
 
 /**
