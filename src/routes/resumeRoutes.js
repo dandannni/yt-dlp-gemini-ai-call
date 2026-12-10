@@ -102,7 +102,7 @@ router.all("/", async (req, res) => {
 
     // Remote stream links expire, so look the song up again (while the intro plays) and seek once it resolves
     setPendingSongOffset(callSid, song.offset);
-    searchAndDownloadMusic(callSid, song.title, { keepPlaylist: Boolean(playerState.playlist) });
+    searchAndDownloadMusic(callSid, song.title, { keepPlaylist: Boolean(playerState.playlist), phone: caller });
     await playSegmentsInterruptible(r, intro, `${CONFIG.BASE_URL}/music/wait-loop`, ttsOpts);
     r.redirect(`${CONFIG.BASE_URL}/music/wait-loop`);
     res.type("text/xml").send(r.toString());

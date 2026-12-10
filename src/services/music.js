@@ -3,7 +3,7 @@ import path from "path";
 import fs from "fs";
 import crypto from "crypto";
 import { CONFIG } from "../config.js";
-import { findMatchingTrackInGridFS, listGridFSTracks } from "../db.js";
+import { findMatchingTrackInGridFS, listGridFSTracks, getUser } from "../db.js";
 import { recordFailure } from "./logger.js";
 import { findCachedSong, recordSongPlay } from "./songCache.js";
 
@@ -176,6 +176,11 @@ function extractStreamUrl(searchQuery, clientArgs = ["--extractor-args", "youtub
         ];
 
         const child = spawn(getYtDlpBinary(), args);
+        // A blocked YouTube can hang on retries; give up so the SoundCloud fallback still has time
+        const killTimer = setTimeout(() => {
+            try { child.kill("SIGKILL"); } catch (_) {}
+            reject(new Error(YOUTUBE_TIMEOUT_MESSAGE));
+        }, YOUTUBE_LOOKUP_TIMEOUT_MS);
         let stdout = "";
         let stderr = "";
 
@@ -188,6 +193,7 @@ function extractStreamUrl(searchQuery, clientArgs = ["--extractor-args", "youtub
         });
 
         child.on("close", (code) => {
+            clearTimeout(killTimer);
             const elapsed = ((Date.now() - start) / 1000).toFixed(1);
             if (code === 0 && stdout.trim()) {
                 const lines = stdout.trim().split(/\r?\n/).filter(Boolean);
@@ -652,6 +658,30 @@ async function findPlayableFallback(searchTitle, previewCandidate = null, firstE
 }
 
 /**
+ * Song search source chosen by the caller ("youtube" or "soundcloud").
+ * Stored in settings.search_engine as a yt-dlp prefix (ytsearch1: / scsearch6:).
+ */
+export function searchSourceFromSettings(settings) {
+    return String(settings?.search_engine || "").startsWith("ytsearch") ? "youtube" : "soundcloud";
+}
+
+// When YouTube fails (often bot-blocked on cloud servers), callers who chose it get SoundCloud first
+// for a while, so each song doesn't wait on YouTube timing out again.
+const YOUTUBE_RETRY_AFTER_MS = 10 * 60 * 1000;
+const YOUTUBE_LOOKUP_TIMEOUT_MS = 10000;
+const YOUTUBE_TIMEOUT_MESSAGE = "YouTube lookup timed out";
+let youtubeDownUntil = 0;
+
+async function getUserSearchSource(phone) {
+    try {
+        const user = await getUser(phone);
+        return searchSourceFromSettings(user?.settings);
+    } catch (_) {
+        return "soundcloud";
+    }
+}
+
+/**
  * Main Search & Prepare Music Flow
  */
 export async function searchAndDownloadMusic(callSid, query, options = {}) {
@@ -733,42 +763,66 @@ export async function searchAndDownloadMusic(callSid, query, options = {}) {
         return;
     }
 
-    // 3. Multi-tier resolution: SoundCloud Tier 1 (Immune to bot blocks)
+    // 3. Multi-tier resolution. The caller's chosen source (Music menu, key 5) is tried first,
+    //    and the other source is the fallback so a song still plays when one of them is blocked.
     let resolved = null;
+    const source = options.source || (options.phone ? await getUserSearchSource(options.phone) : "soundcloud");
 
-    try {
-        console.log(`[Music] 🔍 [Call: ${callSid}] Searching SoundCloud for "${cleanQuery}"...`);
-        resolved = await extractSoundCloudStream(cleanQuery);
-    } catch (e1) {
-        console.warn(`[Music] ⚠️ Tier 1 (SoundCloud) failed: ${e1.message}`);
-    }
-
-    if (!resolved) {
+    const trySoundCloud = async () => {
+        if (resolved) return;
+        try {
+            console.log(`[Music] 🔍 [Call: ${callSid}] Searching SoundCloud for "${cleanQuery}"...`);
+            resolved = await extractSoundCloudStream(cleanQuery);
+        } catch (e1) {
+            console.warn(`[Music] ⚠️ SoundCloud failed: ${e1.message}`);
+        }
+        if (resolved) return;
         try {
             console.log(`[Music] 🔄 [Call: ${callSid}] Retrying SoundCloud for "${cleanQuery} audio"...`);
             resolved = await extractSoundCloudStream(`${cleanQuery} audio`);
         } catch (e1b) {
-            console.warn(`[Music] ⚠️ Tier 1b (SoundCloud retry) failed: ${e1b.message}`);
+            console.warn(`[Music] ⚠️ SoundCloud retry failed: ${e1b.message}`);
         }
-    }
+    };
 
-    // Tier 2: YouTube Direct Stream URL (iOS / Android / TV)
-    if (!resolved) {
+    const tryYouTube = async () => {
+        if (resolved) return;
+        const ok = await tryYouTubeTiers();
+        if (ok) youtubeDownUntil = 0;
+        else youtubeDownUntil = Date.now() + YOUTUBE_RETRY_AFTER_MS;
+    };
+
+    const tryYouTubeTiers = async () => {
         try {
             console.log(`[Music] 🔄 [Call: ${callSid}] Trying YouTube iOS/Android client for "${cleanQuery}"...`);
             resolved = await extractStreamUrl(cleanQuery, ["--extractor-args", "youtube:player_client=ios,android,tv"]);
         } catch (e2) {
-            console.warn(`[Music] ⚠️ Tier 2 (YouTube iOS/Android) failed: ${e2.message}`);
+            console.warn(`[Music] ⚠️ YouTube (iOS/Android) failed: ${e2.message}`);
+            // A hanging YouTube will hang again; leave the time for the other source
+            if (e2.message === YOUTUBE_TIMEOUT_MESSAGE) return false;
         }
-    }
-
-    // Tier 3: YouTube Search with audio keyword & TV/embedded client
-    if (!resolved) {
+        if (resolved) return true;
         try {
             resolved = await extractStreamUrl(`${cleanQuery} audio`, ["--extractor-args", "youtube:player_client=tv_embedded,web_embedded"]);
         } catch (e3) {
-            console.warn(`[Music] ⚠️ Tier 3 (YouTube TV/Embedded) failed: ${e3.message}`);
+            console.warn(`[Music] ⚠️ YouTube (TV/Embedded) failed: ${e3.message}`);
         }
+        return Boolean(resolved);
+    };
+
+    if (source === "youtube" && Date.now() < youtubeDownUntil) {
+        // YouTube failed for a recent song: don't make every caller wait on it again, use it as the fallback
+        console.log(`[Music] ⏭️ [Call: ${callSid}] YouTube failed recently, trying SoundCloud first`);
+        await trySoundCloud();
+        await tryYouTube();
+    } else if (source === "youtube") {
+        await tryYouTube();
+        await trySoundCloud();
+        // Not found anywhere: the song is probably missing, not YouTube being blocked
+        if (!resolved) youtubeDownUntil = 0;
+    } else {
+        await trySoundCloud();
+        await tryYouTube();
     }
 
     // Tier 4: Direct local audio download to disk

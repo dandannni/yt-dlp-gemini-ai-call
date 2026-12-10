@@ -10,7 +10,7 @@ import {
 } from "../services/tts.js";
 import { getPlayerSession } from "../services/player.js";
 import { consumePendingSongOffset } from "../services/resume.js";
-import { searchAndDownloadMusic, musicQueue, normalizeMusicQuery } from "../services/music.js";
+import { searchAndDownloadMusic, musicQueue, normalizeMusicQuery, searchSourceFromSettings } from "../services/music.js";
 import { analyzeAudioIntent } from "../services/gemini.js";
 import { recordFailure } from "../services/logger.js";
 import {
@@ -52,9 +52,10 @@ router.all("/menu", async (req, res) => {
 
     console.log(`[Music] 🎵 [Call: ${req.body.CallSid}] Opening Music Menu (Lang: ${isEn ? "English" : "Hebrew"})`);
 
+    const onYouTube = searchSourceFromSettings(user.settings) === "youtube";
     const prompt = isEn
-        ? "Music Menu. Press 1 to search for a song, 2 for history, 3 for saved songs, 4 for playlists, Star for main menu."
-        : "מוזיקה: 1 לחיפוש שיר, 2 להיסטוריה, 3 לשירים שמורים, 4 לפלייליסטים, כוכבית לתפריט הראשי.";
+        ? `Music Menu. Press 1 to search for a song, 2 for history, 3 for saved songs, 4 for playlists, 5 to switch search to ${onYouTube ? "SoundCloud" : "YouTube"}, Star for main menu.`
+        : `מוזיקה: 1 לחיפוש שיר, 2 להיסטוריה, 3 לשירים שמורים, 4 לפלייליסטים, 5 למעבר לחיפוש ב${onYouTube ? "סאונדקלאוד" : "יוטיוב"}, כוכבית לתפריט הראשי.`;
 
     await gatherPlayOrSay(
         r,
@@ -135,8 +136,13 @@ router.all("/menu-action", async (req, res) => {
     }
 
     if (key === "5") {
-        await updateUserSettings(caller, { search_engine: "scsearch6:" });
-        const msg = isEn ? "High-speed SoundCloud engine is active." : "מנוע סאונדקלאוד המהיר פעיל.";
+        // Toggle song search source between SoundCloud and YouTube; saved per caller
+        const toYouTube = searchSourceFromSettings(user.settings) !== "youtube";
+        await updateUserSettings(caller, { search_engine: toYouTube ? "ytsearch1:" : "scsearch6:" });
+        console.log(`[Music] 🔀 [Call: ${req.body.CallSid}] Song search source -> ${toYouTube ? "YouTube" : "SoundCloud"}`);
+        const msg = toYouTube
+            ? (isEn ? "Songs will now be searched on YouTube first. If YouTube is blocked, SoundCloud is used." : "שירים יחופשו עכשיו קודם ביוטיוב. אם יוטיוב חסום, ישתמשו בסאונדקלאוד.")
+            : (isEn ? "Songs will now be searched on SoundCloud first." : "שירים יחופשו עכשיו קודם בסאונדקלאוד.");
         await playInterruptible(r, msg, `${CONFIG.BASE_URL}/music/menu`, {
             voice: isEn ? user.settings?.english_voice : user.settings?.hebrew_voice
         });
@@ -222,7 +228,7 @@ router.all("/process-search", async (req, res) => {
     console.log(`[Music] 🔍 [Call: ${req.body.CallSid}] Song search query: "${query}"`);
 
     await saveMusicHistory(caller, query);
-    searchAndDownloadMusic(req.body.CallSid, query, { isLong });
+    searchAndDownloadMusic(req.body.CallSid, query, { isLong, phone: caller });
 
     // Dynamic prompt speaking recognized song query aloud cleanly across languages
     const ttsOpts = getUserTtsOptions(user);
@@ -297,7 +303,11 @@ router.all("/wait-loop", async (req, res) => {
         consumePendingSongOffset(req.body.CallSid);
         console.warn(`[Music] ❌ [Call: ${req.body.CallSid}] Song resolution error or timeout: "${task.query}"`);
         // Inside a playlist / AI DJ set: skip the broken song instead of stopping the music
-        if (task.keepPlaylist && getPlayerSession(req.body.CallSid).playlist?.tracks?.length > 0) {
+        // (when it was the last song and there is no refill, fall through to the "could not find" message)
+        const failedPl = getPlayerSession(req.body.CallSid).playlist;
+        const hasMore = failedPl?.tracks?.length > 0 &&
+            ((failedPl.currentIndex || 0) + 1 < failedPl.tracks.length || failedPl.refillUrl);
+        if (task.keepPlaylist && hasMore) {
             musicQueue.delete(req.body.CallSid);
             r.redirect(`${CONFIG.BASE_URL}/player-post-finish`);
             return res.type("text/xml").send(r.toString());
@@ -385,7 +395,7 @@ router.all("/browse-action", async (req, res) => {
         const selected = browse.list[browse.index];
         const ttsOpts = getUserTtsOptions(user);
         console.log(`[Music] ▶️ [Call: ${req.body.CallSid}] Selected item to play: "${selected}"`);
-        searchAndDownloadMusic(req.body.CallSid, selected);
+        searchAndDownloadMusic(req.body.CallSid, selected, { phone: caller });
         await playSegmentsInterruptible(
             r,
             [
@@ -548,7 +558,7 @@ router.all("/playlist-options-action", async (req, res) => {
             tracks: ordered.map(t => ({ title: t, file: null })),
             currentIndex: 0
         };
-        searchAndDownloadMusic(req.body.CallSid, firstSong, { keepPlaylist: true });
+        searchAndDownloadMusic(req.body.CallSid, firstSong, { keepPlaylist: true, phone: req.body.From });
         r.redirect(`${CONFIG.BASE_URL}/music/wait-loop`);
         return res.type("text/xml").send(r.toString());
     }

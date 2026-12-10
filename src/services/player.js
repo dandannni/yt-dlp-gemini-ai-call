@@ -806,7 +806,7 @@ export async function handlePlayerAction(req, res) {
                 return res.type("text/xml").send(r.toString());
             }
             const { searchAndDownloadMusic } = await import("./music.js");
-            searchAndDownloadMusic(req.body.CallSid, nextTitle, { keepPlaylist: true });
+            searchAndDownloadMusic(req.body.CallSid, nextTitle, { keepPlaylist: true, phone: req.body.From });
             r.redirect(`${CONFIG.BASE_URL}/music/wait-loop`);
             return res.type("text/xml").send(r.toString());
         }
@@ -1047,7 +1047,7 @@ export async function handlePlayerPostFinish(req, res) {
                 }
 
                 const { searchAndDownloadMusic } = await import("./music.js");
-                searchAndDownloadMusic(req.body.CallSid, nextTitle, { keepPlaylist: true });
+                searchAndDownloadMusic(req.body.CallSid, nextTitle, { keepPlaylist: true, phone });
                 r.redirect(`${CONFIG.BASE_URL}/music/wait-loop`);
                 return res.type("text/xml").send(r.toString());
             }
