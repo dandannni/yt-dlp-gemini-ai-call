@@ -158,16 +158,36 @@ const ROUTER_TOOL = {
     }]
 };
 
-// Active Gemini models (retired 1.5, 2.0-flash, and key-restricted 2.5-pro removed from defaults;
-// additional key-supported models are merged at runtime via /v1beta/models discovery)
+// Active Gemini models, newest first in the menu. Discovered key-supported models are merged at runtime.
+// Note: on the free tier, Google Search grounding only works on the 2.5 Flash models (500 searches/day),
+// so search requests fall back to those when the chosen model can't search (see GROUNDING_MODELS).
 export const AVAILABLE_MODELS = [
-    { id: "gemini-2.5-flash", name: "Gemini 2.5 Flash", nameHe: "ג'מיני 2.5 פלאש" },
-    { id: "gemini-2.5-flash-lite", name: "Gemini 2.5 Flash-Lite", nameHe: "ג'מיני 2.5 פלאש-לייט" },
-    { id: "gemini-flash-latest", name: "Gemini Flash (Latest)", nameHe: "ג'מיני פלאש (עדכני)" },
-    { id: "gemini-flash-lite-latest", name: "Gemini Flash-Lite (Latest)", nameHe: "ג'מיני פלאש-לייט (עדכני)" }
+    { id: "gemini-2.5-flash", name: "Gemini 2.5 Flash", nameHe: "ג'מיני 2.5 פלאש", spoken: "Gemini 2.5 Flash", spokenHe: "ג'מיני 2.5 פלאש" },
+    { id: "gemini-3.8-flash", name: "Gemini 3.8 Flash", nameHe: "ג'מיני 3.8 פלאש", spoken: "Gemini 3.8 Flash, the newest", spokenHe: "ג'מיני 3.8 פלאש, החדש ביותר" },
+    { id: "gemini-3.6-flash", name: "Gemini 3.6 Flash", nameHe: "ג'מיני 3.6 פלאש", spoken: "Gemini 3.6 Flash", spokenHe: "ג'מיני 3.6 פלאש" },
+    { id: "gemini-3.5-flash-lite", name: "Gemini 3.5 Flash-Lite", nameHe: "ג'מיני 3.5 פלאש-לייט", spoken: "Gemini 3.5 Flash Lite", spokenHe: "ג'מיני 3.5 פלאש לייט" },
+    { id: "gemini-3.1-flash-lite", name: "Gemini 3.1 Flash-Lite", nameHe: "ג'מיני 3.1 פלאש-לייט", spoken: "Gemini 3.1 Flash Lite, the cheapest", spokenHe: "ג'מיני 3.1 פלאש לייט, הזול ביותר" },
+    { id: "gemini-2.5-flash-lite", name: "Gemini 2.5 Flash-Lite", nameHe: "ג'מיני 2.5 פלאש-לייט", spoken: "Gemini 2.5 Flash Lite", spokenHe: "ג'מיני 2.5 פלאש לייט" },
+    { id: "gemini-flash-latest", name: "Gemini Flash (Latest)", nameHe: "ג'מיני פלאש (עדכני)", spoken: "Gemini Flash latest", spokenHe: "ג'מיני פלאש העדכני" },
+    { id: "gemini-flash-lite-latest", name: "Gemini Flash-Lite (Latest)", nameHe: "ג'מיני פלאש-לייט (עדכני)", spoken: "Gemini Flash Lite latest", spokenHe: "ג'מיני פלאש לייט העדכני" },
+    { id: "gemini-3.1-pro-preview", name: "Gemini 3.1 Pro (paid keys only)", nameHe: "ג'מיני 3.1 פרו (בתשלום בלבד)", spoken: "Gemini 3.1 Pro, paid keys only", spokenHe: "ג'מיני 3.1 פרו, למפתחות בתשלום בלבד" }
 ];
 
-const DEFAULT_FALLBACK_ORDER = AVAILABLE_MODELS.map(m => m.id);
+// Models that can use Google Search grounding on the free tier (500 grounded requests/day, shared).
+// Gemini 3+ models can only search on paid keys, so search requests fall back to these first.
+export const GROUNDING_MODELS = ["gemini-2.5-flash", "gemini-2.5-flash-lite"];
+
+// Plain (no search) fallback order: cheap, fast, free-tier models first; Pro last (paid only).
+const DEFAULT_FALLBACK_ORDER = [
+    "gemini-2.5-flash",
+    "gemini-3.8-flash",
+    "gemini-3.6-flash",
+    "gemini-3.5-flash-lite",
+    "gemini-2.5-flash-lite",
+    "gemini-3.1-flash-lite",
+    "gemini-flash-latest",
+    "gemini-flash-lite-latest"
+];
 
 // ==============================================================================
 // Dynamic /v1beta/models Discovery & Error Classification Helpers
@@ -177,6 +197,8 @@ function scoreDiscoveredChatModel(id) {
     if (id === "gemini-2.5-flash-lite") return 950;
     if (id === "gemini-flash-latest") return 900;
     if (id === "gemini-flash-lite-latest") return 850;
+    if (id === "gemini-3.8-flash") return 880;
+    if (id === "gemini-3.6-flash") return 870;
     if (/^gemini-[34].*flash-lite/i.test(id)) return 830;
     if (/^gemini-[34].*flash/i.test(id)) return 810;
     if (/^gemini-.*flash-lite/i.test(id)) return 760;
@@ -192,7 +214,7 @@ function scoreDiscoveredChatModel(id) {
 
 function isUsableDiscoveredChatModel(id) {
     if (!/^(gemini|gemma)-/i.test(id)) return false;
-    if (/(1\.5|1\.0|embedding|aqa|imagen|veo|tts|robotics|computer-use|native-audio|-image|image-preview|deep-research|customtools)/i.test(id)) {
+    if (/(1\.5|1\.0|embedding|aqa|imagen|veo|tts|robotics|computer-use|native-audio|-image|image-preview|deep-research|customtools|live|transcribe|translate|lyria|banana|antigravity|omni|nano)/i.test(id)) {
         return false;
     }
     return true;
@@ -322,7 +344,7 @@ function classifyGeminiError(err, useSearch) {
     const isDeveloperInstrErr = /developer instruction is not enabled/i.test(msg);
     const isSearchErr = useSearch && (
         is429
-        || /\b400\b/.test(msg)
+        || /\b400\b|\b403\b|permission_denied/i.test(msg)
         || lower.includes("search")
         || lower.includes("grounding")
         || lower.includes("tool")
@@ -382,9 +404,14 @@ function appendDiscoveredCandidates(candidateModels, { requireMultimodal = false
 }
 
 /**
- * Shared key + model + Google-Search-429 fallback orchestrator for all Gemini endpoints.
- * Separates search grounding cooldowns from plain generation cooldowns and triggers
- * live /v1beta/models discovery on 404 or before exhausting candidates.
+ * Shared key + model + Google-Search fallback orchestrator for all Gemini endpoints.
+ *
+ * When search is allowed it runs in two phases:
+ *   1. Search phase: try Google Search grounding on the preferred model, then on the
+ *      free-tier grounding models (2.5 Flash / Flash-Lite), across every key. This is what
+ *      keeps answers current even when the chosen model can't search on a free key.
+ *   2. Plain phase: answer without search, preferred model first, then the fallback order.
+ * Search errors only cool down search for that key+model; plain generation stays available.
  */
 async function runWithKeyAndModelFallback({
     preferredModel = "gemini-2.5-flash",
@@ -393,6 +420,7 @@ async function runWithKeyAndModelFallback({
     requireTools = false,
     timeoutMs = 12000,
     totalBudgetMs = 26000,
+    searchBudgetMs = 15000,
     tag = "Gemini",
     attemptFn
 }) {
@@ -407,105 +435,111 @@ async function runWithKeyAndModelFallback({
     const triedModels = [];
     let discoveryTriggered = false;
 
+    const runDiscoveryOnce = async () => {
+        if (discoveryTriggered) return;
+        discoveryTriggered = true;
+        await discoverModelsFromApi({ timeoutMs: 2000 }).catch(() => {});
+        appendDiscoveredCandidates(candidateModels, { requireMultimodal, requireTools });
+    };
+
+    // Tries one model (with or without search) on every usable key. Returns a success payload or null.
+    const tryModelOnKeys = async (modelName, useSearch, phaseDeadline) => {
+        for (let keyIdx = 0; keyIdx < keys.length; keyIdx++) {
+            if (Date.now() >= phaseDeadline) return null;
+            if (isKeyInvalid(keyIdx)) continue;
+            if (isKeyModelDead(keyIdx, modelName) || isKeyInCooldown(keyIdx, modelName)) continue;
+            if (useSearch && isSearchInCooldown(keyIdx, modelName)) continue;
+
+            const genAI = sdkFactory(keys[keyIdx]);
+            const callTimeout = Math.max(3000, Math.min(timeoutMs, phaseDeadline - Date.now()));
+
+            try {
+                const value = await Promise.race([
+                    attemptFn({ genAI, modelName, keyIdx, useSearch }),
+                    new Promise((_, reject) => setTimeout(() => reject(new Error(`Gemini request timeout (${Math.round(callTimeout / 1000)}s)`)), callTimeout))
+                ]);
+                if (value !== null && value !== undefined && value !== "") {
+                    return { ok: true, value, modelName, keyIdx, useSearch };
+                }
+                recordedErrors.push({ type: "empty", summary: `Empty response (${modelName})` });
+            } catch (err) {
+                const info = classifyGeminiError(err, useSearch);
+
+                if (info.is404) {
+                    markKeyModelDead(keyIdx, modelName);
+                    recordedErrors.push({ type: "not_found", summary: `Model ${modelName} returned 404` });
+                    console.warn(`[Gemini] ⚠️ ${tag}: ${modelName} 404 on Key #${keyIdx + 1}, marking dead 1h.`);
+                    await runDiscoveryOnce();
+                    continue;
+                }
+
+                if (info.isInvalidKey) {
+                    markKeyInvalid(keyIdx);
+                    recordedErrors.push({ type: "invalid_key", summary: `Key #${keyIdx + 1} invalid or unauthorized` });
+                    console.warn(`[Gemini] 🔑 ${tag}: Key #${keyIdx + 1} rejected (${info.msg.slice(0, 90)})`);
+                    continue;
+                }
+
+                if (useSearch && (info.is429 || info.isSearchErr)) {
+                    // Grounding quota / not allowed on this key+model (e.g. Gemini 3 on a free key):
+                    // cool down search only, plain generation on this key stays available.
+                    markSearchCooldown(keyIdx, modelName);
+                    if (info.is429) recordedErrors.push({ type: "quota", summary: `429 Search quota on Key #${keyIdx + 1} (${modelName})` });
+                    console.warn(`[Gemini] ⚠️ ${tag} Search unavailable on Key #${keyIdx + 1} (${modelName}): ${info.msg.slice(0, 90)}`);
+                    continue;
+                }
+
+                if (info.is429) {
+                    markKeyCooldown(keyIdx, modelName, info.retryMs);
+                    recordedErrors.push({ type: "quota", summary: `429 Quota reached on ${modelName} (all rotated keys rate-limited)` });
+                    console.warn(`[Gemini] ⚠️ ${tag} 429 Quota on Key #${keyIdx + 1} (${modelName}). Cooldown ${Math.round(info.retryMs / 1000)}s, rotating...`);
+                    continue;
+                }
+
+                if (info.isTimeout) {
+                    recordedErrors.push({ type: "timeout", summary: info.msg.slice(0, 120) });
+                    console.warn(`[Gemini] ⏱️ ${tag} timeout on Key #${keyIdx + 1} (${modelName}${useSearch ? " + Search" : ""})`);
+                    continue;
+                }
+
+                recordedErrors.push({ type: "error", summary: info.msg.slice(0, 160) });
+                console.warn(`[Gemini] ⚠️ ${tag} error (Key #${keyIdx + 1}, ${modelName}): ${info.msg.slice(0, 120)}`);
+            }
+        }
+        return null;
+    };
+
+    // Phase 1: Google Search grounding (preferred model, then free-tier grounding models)
+    if (allowSearch) {
+        const searchDeadline = Math.min(deadline, Date.now() + searchBudgetMs);
+        const searchModels = Array.from(new Set([sanitizePreferredModel(preferredModel), ...GROUNDING_MODELS]))
+            .filter(m => !isGemmaModel(m));
+        for (const modelName of searchModels) {
+            if (Date.now() >= searchDeadline) break;
+            if (isModelDeadEverywhere(modelName, keys.length)) continue;
+            if (!triedModels.includes(modelName)) triedModels.push(modelName);
+            const hit = await tryModelOnKeys(modelName, true, searchDeadline);
+            if (hit) return hit;
+        }
+    }
+
+    // Phase 2: plain generation across the fallback models
     for (let mIdx = 0; mIdx < candidateModels.length; mIdx++) {
         if (Date.now() >= deadline) break;
         const modelName = candidateModels[mIdx];
 
         if (isModelDeadEverywhere(modelName, keys.length)) {
-            if (!discoveryTriggered) {
-                discoveryTriggered = true;
-                await discoverModelsFromApi({ timeoutMs: 2000 }).catch(() => {});
-                appendDiscoveredCandidates(candidateModels, { requireMultimodal, requireTools });
-            }
+            await runDiscoveryOnce();
             continue;
         }
 
-        triedModels.push(modelName);
-        const searchPasses = (allowSearch && !isGemmaModel(modelName)) ? [true, false] : [false];
-        const skipModelForKey = new Set();
+        if (!triedModels.includes(modelName)) triedModels.push(modelName);
+        const hit = await tryModelOnKeys(modelName, false, deadline);
+        if (hit) return hit;
 
-        for (const useSearch of searchPasses) {
-            for (let keyIdx = 0; keyIdx < keys.length; keyIdx++) {
-                if (Date.now() >= deadline) break;
-                if (isKeyInvalid(keyIdx) || skipModelForKey.has(keyIdx)) continue;
-                if (isKeyModelDead(keyIdx, modelName) || isKeyInCooldown(keyIdx, modelName)) continue;
-                if (useSearch && isSearchInCooldown(keyIdx, modelName)) continue;
-
-                const genAI = sdkFactory(keys[keyIdx]);
-                const callTimeout = Math.max(3000, Math.min(timeoutMs, deadline - Date.now()));
-
-                try {
-                    const value = await Promise.race([
-                        attemptFn({ genAI, modelName, keyIdx, useSearch }),
-                        new Promise((_, reject) => setTimeout(() => reject(new Error(`Gemini request timeout (${Math.round(callTimeout / 1000)}s)`)), callTimeout))
-                    ]);
-                    if (value !== null && value !== undefined && value !== "") {
-                        return { ok: true, value, modelName, keyIdx, useSearch };
-                    }
-                    recordedErrors.push({ type: "empty", summary: `Empty response (${modelName})` });
-                } catch (err) {
-                    const info = classifyGeminiError(err, useSearch);
-
-                    if (info.isModelNotFound404 || info.is404) {
-                        markKeyModelDead(keyIdx, modelName);
-                        skipModelForKey.add(keyIdx);
-                        recordedErrors.push({ type: "not_found", summary: `Model ${modelName} returned 404` });
-                        console.warn(`[Gemini] ⚠️ ${tag}: ${modelName} 404 on Key #${keyIdx + 1}, marking dead 1h.`);
-                        if (!discoveryTriggered) {
-                            discoveryTriggered = true;
-                            await discoverModelsFromApi({ timeoutMs: 2000 }).catch(() => {});
-                            appendDiscoveredCandidates(candidateModels, { requireMultimodal, requireTools });
-                        }
-                        continue;
-                    }
-
-                    if (info.isInvalidKey) {
-                        markKeyInvalid(keyIdx);
-                        skipModelForKey.add(keyIdx);
-                        recordedErrors.push({ type: "invalid_key", summary: `Key #${keyIdx + 1} invalid or unauthorized` });
-                        console.warn(`[Gemini] 🔑 ${tag}: Key #${keyIdx + 1} rejected (${info.msg.slice(0, 90)})`);
-                        continue;
-                    }
-
-                    if (useSearch && info.is429) {
-                        // Separate grounding 429 from plain generation: cool search 5m, allow Pass 2 (!useSearch) on this same key!
-                        markSearchCooldown(keyIdx, modelName);
-                        recordedErrors.push({ type: "quota", summary: `429 Quota on Key #${keyIdx + 1} (${modelName} + Search)` });
-                        console.warn(`[Gemini] ⚠️ ${tag} 429 Search Quota on Key #${keyIdx + 1} (${modelName}). Cooling search 5m, allowing plain fallback...`);
-                        continue;
-                    }
-
-                    if (useSearch && info.isSearchErr) {
-                        markSearchCooldown(keyIdx, modelName);
-                        console.warn(`[Gemini] ⚠️ ${tag} Search tool error on Key #${keyIdx + 1} (${modelName}), allowing plain fallback...`);
-                        continue;
-                    }
-
-                    if (info.is429) {
-                        markKeyCooldown(keyIdx, modelName, info.retryMs);
-                        skipModelForKey.add(keyIdx);
-                        recordedErrors.push({ type: "quota", summary: `429 Quota reached on ${modelName} (all rotated keys rate-limited)` });
-                        console.warn(`[Gemini] ⚠️ ${tag} 429 Quota on Key #${keyIdx + 1} (${modelName}). Cooldown ${Math.round(info.retryMs / 1000)}s, rotating...`);
-                        continue;
-                    }
-
-                    if (info.isTimeout) {
-                        recordedErrors.push({ type: "timeout", summary: info.msg.slice(0, 120) });
-                        console.warn(`[Gemini] ⏱️ ${tag} timeout on Key #${keyIdx + 1} (${modelName})`);
-                        continue;
-                    }
-
-                    recordedErrors.push({ type: "error", summary: info.msg.slice(0, 160) });
-                    console.warn(`[Gemini] ⚠️ ${tag} error (Key #${keyIdx + 1}, ${modelName}): ${info.msg.slice(0, 120)}`);
-                }
-            }
-        }
-
-        // Before exhausting static models on 429/errors, query /v1beta/models once to discover extra live models
-        if (mIdx === candidateModels.length - 1 && !discoveryTriggered && Date.now() < deadline) {
-            discoveryTriggered = true;
-            await discoverModelsFromApi({ timeoutMs: 2000 }).catch(() => {});
-            appendDiscoveredCandidates(candidateModels, { requireMultimodal, requireTools });
+        // Before exhausting static models, query /v1beta/models once to discover extra live models
+        if (mIdx === candidateModels.length - 1 && Date.now() < deadline) {
+            await runDiscoveryOnce();
         }
     }
 
@@ -515,6 +549,31 @@ async function runWithKeyAndModelFallback({
     });
     return { ok: false, errorType: best.type, errorDetail: best.summary };
 }
+
+// ==============================================================================
+// Current Date/Time Context (models don't know today's date on their own)
+// ==============================================================================
+export const APP_TIME_ZONE = (process.env.APP_TIME_ZONE || "Asia/Jerusalem").trim();
+
+export function currentDateContext(lang = "en", now = new Date()) {
+    const fmt = (locale) => {
+        try {
+            return new Intl.DateTimeFormat(locale, {
+                timeZone: APP_TIME_ZONE,
+                weekday: "long", year: "numeric", month: "long", day: "numeric",
+                hour: "2-digit", minute: "2-digit", hour12: false
+            }).format(now);
+        } catch (_) {
+            return now.toISOString();
+        }
+    };
+    const isIsrael = APP_TIME_ZONE === "Asia/Jerusalem";
+    return lang === "he"
+        ? `התאריך והשעה עכשיו: ${fmt("he-IL")} (${isIsrael ? "שעון ישראל" : `שעון ${APP_TIME_ZONE}`}).`
+        : `Current date and time: ${fmt("en-GB")} (${isIsrael ? "Israel time" : `${APP_TIME_ZONE} time`}).`;
+}
+
+const SEARCH_GUIDANCE = `You have live Google Search. For anything that can change over time (news, weather, prices, scores, schedules, releases, who holds a role, opening hours, "latest" or "today" questions), search first and answer from the results. Never say your knowledge has a cutoff; check instead.`;
 
 // ==============================================================================
 // Twilio Audio Downloader & Gemini Text Extraction Helpers
@@ -695,9 +754,13 @@ export async function chatWithGemini(phone, userInputText, customHistory = null,
     const isEn = user.settings?.language !== "he";
     const presetKey = user.settings?.system_prompt_preset || "default";
     const basePrompt = SYSTEM_PRESETS[presetKey] || SYSTEM_PRESETS.default;
-    const systemPrompt = options.webMode
-        ? `${basePrompt}\nYou are currently responding in the Voice OS visual mobile chat UI, so clear short paragraphs or crisp readable bullets are welcome while staying concise and accurate.`
-        : basePrompt;
+    const searchEnabled = !options.disableSearch && user.settings?.web_search !== "off";
+    const promptParts = [basePrompt, currentDateContext("en")];
+    if (searchEnabled) promptParts.push(SEARCH_GUIDANCE);
+    if (options.webMode) {
+        promptParts.push("You are currently responding in the Voice OS visual mobile chat UI, so clear short paragraphs or crisp readable bullets are welcome while staying concise and accurate.");
+    }
+    const systemPrompt = promptParts.join("\n");
     const preferredModel = sanitizePreferredModel(user.settings?.model || "gemini-2.5-flash");
 
     if (CONFIG.GEMINI_KEYS.length === 0) {
@@ -740,7 +803,9 @@ export async function chatWithGemini(phone, userInputText, customHistory = null,
             ? rawReply.trim()
             : rawReply.replace(/[*_#`]/g, "").trim();
 
-        const chunks = result.response?.candidates?.[0]?.groundingMetadata?.groundingChunks || [];
+        const grounding = result.response?.candidates?.[0]?.groundingMetadata || {};
+        const searchQueries = Array.isArray(grounding.webSearchQueries) ? grounding.webSearchQueries : [];
+        const chunks = grounding.groundingChunks || [];
         const seenUris = new Set();
         const groundingSources = [];
         for (const c of chunks) {
@@ -752,12 +817,12 @@ export async function chatWithGemini(phone, userInputText, customHistory = null,
                 if (groundingSources.length >= 5) break;
             }
         }
-        return { replyText, groundingSources };
+        return { replyText, groundingSources, searchQueries };
     };
 
     const res = await runWithKeyAndModelFallback({
         preferredModel,
-        allowSearch: !options.disableSearch,
+        allowSearch: searchEnabled,
         requireMultimodal: false,
         requireTools: false,
         timeoutMs: 12000,
@@ -771,7 +836,10 @@ export async function chatWithGemini(phone, userInputText, customHistory = null,
                     useSearch,
                     inlineSystemPrompt: isGemmaModel(modelName)
                 });
-                console.log(`[Gemini] ✅ Reply generated from Key #${keyIdx + 1} (${modelName}, search=${useSearch}) (${payload.replyText.length} chars)`);
+                const searchNote = useSearch
+                    ? (payload.searchQueries.length ? `searched: ${payload.searchQueries.slice(0, 3).join(" | ")}` : "search on, not needed")
+                    : "no search";
+                console.log(`[Gemini] ✅ Reply generated from Key #${keyIdx + 1} (${modelName}, ${searchNote}) (${payload.replyText.length} chars)`);
                 return payload;
             } catch (err) {
                 if (classifyGeminiError(err, useSearch).isDeveloperInstrErr) {
@@ -790,7 +858,7 @@ export async function chatWithGemini(phone, userInputText, customHistory = null,
     });
 
     if (res.ok) {
-        const { replyText, groundingSources } = res.value;
+        const { replyText, groundingSources, searchQueries } = res.value;
         if (options.webMode) {
             await saveChatHistory(phone, "user", userInputText);
         }
@@ -802,6 +870,8 @@ export async function chatWithGemini(phone, userInputText, customHistory = null,
                 preset: presetKey,
                 keyUsed: res.keyIdx + 1,
                 groundingSources,
+                searched: Boolean(res.useSearch && searchQueries?.length),
+                searchEnabled,
                 error: false
             };
         }
@@ -885,6 +955,7 @@ export async function summarizeNewsBriefing(headlinesText, lang = "en", preferre
 }
 
 async function runGeminiSingleTurn(prompt, preferredModel = "gemini-2.5-flash", useSearch = false) {
+    if (useSearch) prompt = `${currentDateContext("en")}\n${prompt}`;
     const res = await runWithKeyAndModelFallback({
         preferredModel,
         allowSearch: useSearch,

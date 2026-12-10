@@ -46,7 +46,8 @@ export function getDefaultUserData(phone) {
             search_engine: "scsearch6:", // Default to SoundCloud search (reliable on cloud servers)
             tts_speed: "+0%",
             podcast_speed: 1.0,
-            system_prompt_preset: "default"
+            system_prompt_preset: "default",
+            web_search: "on" // Google Search grounding for AI answers ("on" | "off")
         },
         updated_at: new Date()
     };
@@ -289,6 +290,7 @@ function ensureUserSettingsDefaults(doc) {
         if (!Array.isArray(doc.playlists[defName])) doc.playlists[defName] = [];
     }
     if (!doc.settings.podcast_speed) doc.settings.podcast_speed = 1.0;
+    if (doc.settings.web_search !== "off") doc.settings.web_search = "on";
 }
 
 // Get user profile

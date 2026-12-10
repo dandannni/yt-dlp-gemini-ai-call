@@ -5,15 +5,30 @@
 import { WebSocketServer, WebSocket } from "ws";
 import { CONFIG } from "../config.js";
 import { getUser } from "../db.js";
-import { discoverLiveBidiModels } from "./gemini.js";
+import { discoverLiveBidiModels, currentDateContext } from "./gemini.js";
 import { recordFailure } from "./logger.js";
 
+// Preferred Live (real-time voice) models, newest first. 2.0 Live models are shut down.
 const LIVE_MODELS = [
+    "models/gemini-3.8-live",
+    "models/gemini-3.1-flash-live-preview",
     "models/gemini-2.5-flash-native-audio-preview-12-2025",
-    "models/gemini-live-2.5-flash-native-audio",
-    "models/gemini-2.0-flash-live-001",
-    "models/gemini-2.0-flash-exp"
+    "models/gemini-live-2.5-flash-native-audio"
 ];
+
+/**
+ * Orders Live models: our preferred list first (only those the key really offers, when discovery
+ * worked), then any other discovered Live model. Skips translate-only and slow extended-thinking ones.
+ */
+export function orderLiveModels(discovered = []) {
+    const usable = discovered.filter(m => !/translate|extended-thinking/i.test(m));
+    if (usable.length === 0) return [...LIVE_MODELS];
+    const available = new Set(usable);
+    const preferred = LIVE_MODELS.filter(m => available.has(m));
+    const rest = usable.filter(m => !preferred.includes(m) && /live|native-audio/i.test(m));
+    const ordered = [...preferred, ...rest];
+    return ordered.length > 0 ? ordered : [...LIVE_MODELS];
+}
 
 // Track whether caller exited Live Call using '#' (shortcut) vs '*' (back to chat menu)
 export const liveExitTargets = new Map();
@@ -139,11 +154,12 @@ export function attachMediaStreamServer(httpServer) {
 
         let attemptIdx = 0;
         const discoveredLive = await discoverLiveBidiModels().catch(() => []);
-        const modelsToTry = Array.from(new Set([...discoveredLive, ...LIVE_MODELS]));
+        const modelsToTry = orderLiveModels(discoveredLive);
+        const searchAllowed = user?.settings?.web_search !== "off";
         const combos = [];
         for (const key of CONFIG.GEMINI_KEYS) {
             for (const model of modelsToTry) {
-                combos.push({ key, model });
+                combos.push({ key, model, search: searchAllowed });
             }
         }
 
@@ -156,34 +172,41 @@ export function attachMediaStreamServer(httpServer) {
                 return;
             }
 
-            const { key, model } = combos[attemptIdx++];
+            const combo = combos[attemptIdx++];
+            const { key, model, search } = combo;
             const geminiUrl = `wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=${key}`;
             let openedReady = false;
-            console.log(`[LiveCall] 🤖 Connecting Gemini Live (${model}, try ${attemptIdx}/${combos.length})...`);
+            console.log(`[LiveCall] 🤖 Connecting Gemini Live (${model}, search=${search}, try ${attemptIdx}/${combos.length})...`);
 
             geminiWs = new WebSocket(geminiUrl);
 
             geminiWs.on("open", () => {
-                const systemPrompt = isEn
+                const basePrompt = isEn
                     ? "You are Voice OS in live real-time phone call mode. Speak naturally, warmly, and concisely (1-3 sentences unless asked for detail). Match whichever language (English or Hebrew) the caller speaks."
                     : "אתה Voice OS במצב שיחה חיה בזמן אמת בטלפון. דבר בטבעיות, באדיבות ובקצרה (1 עד 3 משפטים אלא אם התבקשת להרחיב), והתאם את שפתך לשפת המתקשר (עברית או אנגלית).";
+                const searchHint = isEn
+                    ? "You have Google Search. For anything that can change (news, weather, scores, prices, schedules, today's events), search before answering. Never claim a knowledge cutoff."
+                    : "יש לך גישה לחיפוש Google. לכל דבר שמשתנה (חדשות, מזג אוויר, תוצאות, מחירים, לוחות זמנים, אירועי היום) חפש לפני שאתה עונה. לעולם אל תטען שהידע שלך מוגבל לתאריך מסוים.";
+                const systemPrompt = [basePrompt, currentDateContext(isEn ? "en" : "he"), search ? searchHint : ""]
+                    .filter(Boolean)
+                    .join("\n");
 
-                geminiWs.send(JSON.stringify({
-                    setup: {
-                        model,
-                        generationConfig: {
-                            responseModalities: ["AUDIO"],
-                            speechConfig: {
-                                voiceConfig: {
-                                    prebuiltVoiceConfig: { voiceName }
-                                }
+                const setup = {
+                    model,
+                    generationConfig: {
+                        responseModalities: ["AUDIO"],
+                        speechConfig: {
+                            voiceConfig: {
+                                prebuiltVoiceConfig: { voiceName }
                             }
-                        },
-                        systemInstruction: {
-                            parts: [{ text: systemPrompt }]
                         }
+                    },
+                    systemInstruction: {
+                        parts: [{ text: systemPrompt }]
                     }
-                }));
+                };
+                if (search) setup.tools = [{ googleSearch: {} }];
+                geminiWs.send(JSON.stringify({ setup }));
             });
 
             geminiWs.on("message", (raw) => {
@@ -195,13 +218,10 @@ export function attachMediaStreamServer(httpServer) {
                         geminiReady = true;
                         console.log(`[LiveCall] ✅ Gemini Live session ready (${model}) for CallSid=${callSid}`);
                         // Prompt AI to greet caller briefly once audio path is up
+                        // realtimeInput.text works on both 2.5 and 3.x Live models
                         geminiWs.send(JSON.stringify({
-                            clientContent: {
-                                turns: [{
-                                    role: "user",
-                                    parts: [{ text: isEn ? "Greet me briefly in one warm sentence and ask how you can help." : "ברך אותי בקצרה במשפט חם ושאל במה אפשר לעזור." }]
-                                }],
-                                turnComplete: true
+                            realtimeInput: {
+                                text: isEn ? "Greet me briefly in one warm sentence and ask how you can help." : "ברך אותי בקצרה במשפט חם ושאל במה אפשר לעזור."
                             }
                         }));
                         while (pendingAudioFrames.length > 0 && geminiWs.readyState === WebSocket.OPEN) {
@@ -246,7 +266,13 @@ export function attachMediaStreamServer(httpServer) {
                 geminiReady = false;
                 if (callerExited) return;
                 if (!openedReady && twilioWs.readyState === WebSocket.OPEN) {
-                    console.warn(`[LiveCall] 🔄 Model ${model} closed (${code}) before setupComplete; trying next fallback...`);
+                    if (search) {
+                        // Search tool may not be allowed for this model/key: retry the same model without it next
+                        console.warn(`[LiveCall] 🔄 Model ${model} closed (${code}) before setupComplete with search; retrying without search...`);
+                        combos.splice(attemptIdx, 0, { key, model, search: false });
+                    } else {
+                        console.warn(`[LiveCall] 🔄 Model ${model} closed (${code}) before setupComplete; trying next fallback...`);
+                    }
                     connectGemini();
                 } else if (twilioWs.readyState === WebSocket.OPEN) {
                     console.log(`[LiveCall] 📴 Gemini Live closed (${code}), ending stream cleanly.`);
@@ -267,12 +293,13 @@ export function attachMediaStreamServer(httpServer) {
                 } else if (evt.event === "media" && evt.media?.payload) {
                     const mulawBuf = Buffer.from(evt.media.payload, "base64");
                     const pcm16 = mulaw8kToPcm16k(mulawBuf, mulawState);
+                    // realtimeInput.audio replaces the deprecated mediaChunks field
                     const payload = JSON.stringify({
                         realtimeInput: {
-                            mediaChunks: [{
+                            audio: {
                                 mimeType: "audio/pcm;rate=16000",
                                 data: pcm16.toString("base64")
-                            }]
+                            }
                         }
                     });
                     if (geminiReady && geminiWs?.readyState === WebSocket.OPEN) {

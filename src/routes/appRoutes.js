@@ -603,6 +603,7 @@ router.patch("/api/settings/ai", appMiddleware, asyncHandler(async (req, res) =>
         const spd = Number(b.podcast_speed);
         if ([1, 1.25, 1.5, 2].includes(spd)) patch.podcast_speed = spd;
     }
+    if (b.web_search === "on" || b.web_search === "off") patch.web_search = b.web_search;
     if (b.tts_speed && ["-20%", "-10%", "+0%", "+10%", "+20%", "+30%"].includes(b.tts_speed)) {
         patch.tts_speed = b.tts_speed;
     }

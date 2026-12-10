@@ -14,7 +14,8 @@ import {
     transcribeAudio,
     analyzeAudioIntent,
     chatWithGemini,
-    summarizeChatSoFar
+    summarizeChatSoFar,
+    AVAILABLE_MODELS
 } from "../services/gemini.js";
 import { liveExitTargets } from "../services/liveCall.js";
 import {
@@ -23,7 +24,9 @@ import {
     clearChatHistory,
     saveCurrentChatAsBookmark,
     deleteSavedChat,
-    updateUserSettings
+    updateUserSettings,
+    isWhatsNewEnabled,
+    setWhatsNewEnabled
 } from "../db.js";
 
 const router = express.Router();
@@ -648,7 +651,55 @@ router.all("/saved-action", async (req, res) => {
 
 /**
  * Settings Menu: /chat/settings
+ * Mirrors every per-user setting on the /app website (language, model, persona, both voices,
+ * speech speed, podcast speed) plus Google Search on/off and the "What's new" announcement.
  */
+export const TTS_SPEED_STEPS = ["-20%", "-10%", "+0%", "+10%", "+20%", "+30%"];
+export const PODCAST_SPEED_STEPS = [1, 1.25, 1.5, 2];
+const PERSONA_STEPS = ["default", "tutor", "brief"];
+const PERSONA_LABELS = {
+    default: { en: "default", he: "רגיל" },
+    tutor: { en: "tutor", he: "מורה" },
+    brief: { en: "brief", he: "תמציתי" }
+};
+
+export function nextInCycle(list, current) {
+    const idx = list.findIndex(v => String(v) === String(current));
+    return list[(idx + 1) % list.length];
+}
+
+function voiceLabel(voiceId) {
+    for (const group of [VOICES.ENGLISH, VOICES.HEBREW]) {
+        for (const [label, id] of Object.entries(group)) {
+            if (id === voiceId) return label;
+        }
+    }
+    return String(voiceId || "").replace(/^[a-z]{2}-[A-Z]{2}-/, "").replace(/Neural$/, "");
+}
+
+function hebrewVoiceLabel(voiceId) {
+    if (voiceId === VOICES.HEBREW.Avri) return "אברי";
+    if (voiceId === VOICES.HEBREW.Hila) return "הילה";
+    return voiceLabel(voiceId);
+}
+
+function spokenSpeed(speed, isEn) {
+    const n = parseInt(String(speed || "+0%"), 10) || 0;
+    if (n === 0) return isEn ? "normal" : "רגיל";
+    if (isEn) return `${n > 0 ? "plus" : "minus"} ${Math.abs(n)} percent`;
+    return `${n > 0 ? "פלוס" : "מינוס"} ${Math.abs(n)} אחוז`;
+}
+
+function spokenModel(modelId, isEn) {
+    const m = AVAILABLE_MODELS.find(x => x.id === modelId);
+    if (m) return isEn ? m.name : m.nameHe;
+    return modelId;
+}
+
+function settingsVoiceOpts(user, isEn) {
+    return { voice: isEn ? user.settings?.english_voice : user.settings?.hebrew_voice, rate: user.settings?.tts_speed || "+0%" };
+}
+
 router.all("/settings", async (req, res) => {
     const r = new VoiceResponse();
     const caller = req.body.From;
@@ -658,8 +709,8 @@ router.all("/settings", async (req, res) => {
     console.log(`[Settings] ⚙️ [Call: ${req.body.CallSid}] Opening Settings Menu`);
 
     const prompt = isEn
-        ? "Settings: Press 1 for English voice, 2 for AI model, 3 for persona style, 4 for speech speed, 5 to change language, 6 for Hebrew voice, Star to return."
-        : "הגדרות: 1 לקול בעברית, 2 לבחירת מודל בינה מלאכותית, 3 לסגנון שיחה, 4 לקצב דיבור, 5 להחלפת שפה, 6 לקול באנגלית, כוכבית לחזרה.";
+        ? "Settings. 1 English voice, 2 AI model, 3 persona style, 4 speech speed, 5 language, 6 Hebrew voice, 7 podcast speed, 8 Google search on or off, 9 to turn the what's new call opener on or off, 0 to hear your current settings, Star to return."
+        : "הגדרות. 1 קול בעברית, 2 מודל בינה מלאכותית, 3 סגנון שיחה, 4 קצב דיבור, 5 שפה, 6 קול באנגלית, 7 מהירות פודקאסטים, 8 חיפוש גוגל פועל או כבוי, 9 להפעלה או כיבוי של הודעת מה חדש בתחילת השיחה, 0 לשמיעת ההגדרות הנוכחיות, כוכבית לחזרה.";
 
     await gatherPlayOrSay(
         r,
@@ -667,7 +718,7 @@ router.all("/settings", async (req, res) => {
         `${CONFIG.BASE_URL}/chat/settings-action`,
         1,
         8,
-        { voice: isEn ? user.settings?.english_voice : user.settings?.hebrew_voice }
+        settingsVoiceOpts(user, isEn)
     );
 
     r.redirect(`${CONFIG.BASE_URL}/twiml`);
@@ -675,43 +726,44 @@ router.all("/settings", async (req, res) => {
 });
 
 /**
- * Shared helper for toggling English or Hebrew voice cleanly in Settings
+ * Cycles to the next voice in the chosen language (same list the website offers).
  */
 async function handleVoiceToggle(caller, user, isEn, targetLang, r) {
     const ttsOpts = getUserTtsOptions(user);
+    const back = `${CONFIG.BASE_URL}/chat/settings`;
     if (targetLang === "en") {
-        const current = user.settings?.english_voice || VOICES.ENGLISH.Jenny;
-        const next = current === VOICES.ENGLISH.Jenny ? VOICES.ENGLISH.Christopher : VOICES.ENGLISH.Jenny;
+        const list = Object.values(VOICES.ENGLISH);
+        const next = nextInCycle(list, user.settings?.english_voice || VOICES.ENGLISH.Jenny);
         await updateUserSettings(caller, { english_voice: next });
-        const label = next === VOICES.ENGLISH.Jenny ? "Jenny" : "Christopher";
+        const label = voiceLabel(next);
         console.log(`[Settings] English voice changed to ${label}`);
         if (isEn) {
-            await playInterruptible(r, `English voice set to ${label}.`, `${CONFIG.BASE_URL}/chat/settings`, { ...ttsOpts, voice: next });
+            await playInterruptible(r, `English voice set to ${label}.`, back, { ...ttsOpts, voice: next });
         } else {
             await playSegmentsInterruptible(
                 r,
                 [{ text: "הקול באנגלית הוגדר ל", voice: ttsOpts.hebrew_voice }, { text: label, voice: next }],
-                `${CONFIG.BASE_URL}/chat/settings`,
+                back,
                 ttsOpts
             );
         }
         return;
     }
 
-    const current = user.settings?.hebrew_voice || VOICES.HEBREW.Hila;
-    const next = current === VOICES.HEBREW.Hila ? VOICES.HEBREW.Avri : VOICES.HEBREW.Hila;
+    const list = Object.values(VOICES.HEBREW);
+    const next = nextInCycle(list, user.settings?.hebrew_voice || VOICES.HEBREW.Hila);
     await updateUserSettings(caller, { hebrew_voice: next });
-    const labelHe = next === VOICES.HEBREW.Hila ? "הילה" : "אברי";
-    console.log(`[Settings] Hebrew voice changed to ${labelHe}`);
+    const labelHe = hebrewVoiceLabel(next);
+    console.log(`[Settings] Hebrew voice changed to ${voiceLabel(next)}`);
     if (isEn) {
         await playSegmentsInterruptible(
             r,
             [{ text: "Hebrew voice set to", voice: ttsOpts.english_voice }, { text: labelHe, voice: next }],
-            `${CONFIG.BASE_URL}/chat/settings`,
+            back,
             ttsOpts
         );
     } else {
-        await playInterruptible(r, `הקול בעברית הוגדר לקול של ${labelHe}.`, `${CONFIG.BASE_URL}/chat/settings`, { ...ttsOpts, voice: next });
+        await playInterruptible(r, `הקול בעברית הוגדר לקול של ${labelHe}.`, back, { ...ttsOpts, voice: next });
     }
 }
 
@@ -724,6 +776,12 @@ router.all("/settings-action", async (req, res) => {
     const user = await getUser(caller);
     const isEn = user.settings?.language !== "he";
     const key = req.body.Digits;
+    const back = `${CONFIG.BASE_URL}/chat/settings`;
+    const say = async (text, extra = {}) => {
+        await playInterruptible(r, text, back, { ...settingsVoiceOpts(user, isEn), ...extra });
+        r.redirect(back);
+        return res.type("text/xml").send(r.toString());
+    };
 
     console.log(`[Settings] 🔘 [Call: ${req.body.CallSid}] Settings key: "${key}"`);
 
@@ -732,79 +790,98 @@ router.all("/settings-action", async (req, res) => {
         return res.type("text/xml").send(r.toString());
     }
 
-    if (key === "1") {
-        await handleVoiceToggle(caller, user, isEn, isEn ? "en" : "he", r);
-        r.redirect(`${CONFIG.BASE_URL}/chat/settings`);
-        return res.type("text/xml").send(r.toString());
-    }
-
-    if (key === "6") {
-        // Configure secondary voice (Hebrew voice when main menu is English, English voice when Hebrew)
-        await handleVoiceToggle(caller, user, isEn, isEn ? "he" : "en", r);
-        r.redirect(`${CONFIG.BASE_URL}/chat/settings`);
+    if (key === "1" || key === "6") {
+        // 1 = voice for the current language, 6 = voice for the other language
+        const primary = isEn ? "en" : "he";
+        const target = key === "1" ? primary : (primary === "en" ? "he" : "en");
+        await handleVoiceToggle(caller, user, isEn, target, r);
+        r.redirect(back);
         return res.type("text/xml").send(r.toString());
     }
 
     if (key === "2") {
-        // AI Model Selection Sub-menu
         r.redirect(`${CONFIG.BASE_URL}/chat/models-menu`);
         return res.type("text/xml").send(r.toString());
     }
 
     if (key === "3") {
-        // Prompt preset toggle (default -> tutor -> brief)
-        const currentPreset = user.settings?.system_prompt_preset || "default";
-        const nextPreset = currentPreset === "default" ? "tutor" : (currentPreset === "tutor" ? "brief" : "default");
+        const nextPreset = nextInCycle(PERSONA_STEPS, user.settings?.system_prompt_preset || "default");
         await updateUserSettings(caller, { system_prompt_preset: nextPreset });
         console.log(`[Settings] Persona preset changed to ${nextPreset}`);
-        const msg = isEn ? `Persona style set to ${nextPreset}.` : `סגנון השיחה הוגדר ל-${nextPreset}.`;
-        await playInterruptible(r, msg, `${CONFIG.BASE_URL}/chat/settings`, {
-            voice: isEn ? user.settings?.english_voice : user.settings?.hebrew_voice
-        });
-        r.redirect(`${CONFIG.BASE_URL}/chat/settings`);
-        return res.type("text/xml").send(r.toString());
+        const label = PERSONA_LABELS[nextPreset][isEn ? "en" : "he"];
+        return say(isEn ? `Persona style set to ${label}.` : `סגנון השיחה הוגדר ל${label}.`);
     }
 
     if (key === "4") {
-        // TTS Speed toggle (+0% -> +20% -> +35%)
-        const currentSpeed = user.settings?.tts_speed || "+0%";
-        const nextSpeed = currentSpeed === "+0%" ? "+20%" : (currentSpeed === "+20%" ? "+35%" : "+0%");
+        const nextSpeed = nextInCycle(TTS_SPEED_STEPS, user.settings?.tts_speed || "+0%");
         await updateUserSettings(caller, { tts_speed: nextSpeed });
         console.log(`[Settings] Speech rate changed to ${nextSpeed}`);
-        const msg = isEn ? `Speech speed set to ${nextSpeed}.` : `קצב הדיבור הוגדר ל-${nextSpeed}.`;
-        await playInterruptible(r, msg, `${CONFIG.BASE_URL}/chat/settings`, {
-            voice: isEn ? user.settings?.english_voice : user.settings?.hebrew_voice,
-            rate: nextSpeed
-        });
-        r.redirect(`${CONFIG.BASE_URL}/chat/settings`);
-        return res.type("text/xml").send(r.toString());
+        return say(isEn ? `Speech speed set to ${spokenSpeed(nextSpeed, true)}.` : `קצב הדיבור הוגדר ל${spokenSpeed(nextSpeed, false)}.`, { rate: nextSpeed });
     }
 
     if (key === "5") {
-        // Language Toggle (English <-> Hebrew)
         const newLang = isEn ? "he" : "en";
         await updateUserSettings(caller, { language: newLang });
         console.log(`[Settings] 🌐 System language toggled to: ${newLang === "en" ? "English" : "Hebrew"}`);
         if (newLang === "en") {
-            await playInterruptible(r, "Language set to English.", `${CONFIG.BASE_URL}/chat/settings`, {
+            await playInterruptible(r, "Language set to English.", back, {
                 voice: user.settings?.english_voice || VOICES.ENGLISH.Jenny
             });
         } else {
-            await playInterruptible(r, "השפה הוגדרה בהצלחה לעברית.", `${CONFIG.BASE_URL}/chat/settings`, {
+            await playInterruptible(r, "השפה הוגדרה בהצלחה לעברית.", back, {
                 voice: user.settings?.hebrew_voice || VOICES.HEBREW.Hila
             });
         }
-        r.redirect(`${CONFIG.BASE_URL}/chat/settings`);
+        r.redirect(back);
         return res.type("text/xml").send(r.toString());
     }
 
+    if (key === "7") {
+        const nextPod = nextInCycle(PODCAST_SPEED_STEPS, Number(user.settings?.podcast_speed || 1));
+        await updateUserSettings(caller, { podcast_speed: nextPod });
+        console.log(`[Settings] Podcast speed changed to ${nextPod}x`);
+        return say(isEn ? `Podcast speed set to ${nextPod} times.` : `מהירות הפודקאסטים הוגדרה ל-${nextPod}.`);
+    }
+
+    if (key === "8") {
+        const nextSearch = user.settings?.web_search === "off" ? "on" : "off";
+        await updateUserSettings(caller, { web_search: nextSearch });
+        console.log(`[Settings] Google Search grounding turned ${nextSearch}`);
+        return say(nextSearch === "on"
+            ? (isEn ? "Google search is on. Answers will use live web results." : "חיפוש גוגל פועל. התשובות ישתמשו בתוצאות עדכניות מהרשת.")
+            : (isEn ? "Google search is off. Answers will be faster but may be out of date." : "חיפוש גוגל כבוי. התשובות יהיו מהירות יותר אבל עלולות לא להיות עדכניות."));
+    }
+
+    if (key === "9") {
+        const nextFlag = !isWhatsNewEnabled();
+        await setWhatsNewEnabled(nextFlag);
+        console.log(`[Settings] What's new announcement turned ${nextFlag ? "on" : "off"}`);
+        return say(nextFlag
+            ? (isEn ? "What's new is on. Calls will open with the latest Osim Historia episode and top headline." : "הודעת מה חדש הופעלה. השיחות ייפתחו בפרק האחרון של עושים היסטוריה ובכותרת המרכזית.")
+            : (isEn ? "What's new is off. Calls will go straight to the main menu." : "הודעת מה חדש כובתה. השיחות יעברו ישר לתפריט הראשי."));
+    }
+
+    if (key === "0") {
+        const s = user.settings || {};
+        const searchOn = s.web_search !== "off";
+        const persona = PERSONA_LABELS[s.system_prompt_preset || "default"] || PERSONA_LABELS.default;
+        const summary = isEn
+            ? `Language English. Model ${spokenModel(s.model || "gemini-2.5-flash", true)}. Persona ${persona.en}. English voice ${voiceLabel(s.english_voice)}. Hebrew voice ${voiceLabel(s.hebrew_voice)}. Speech speed ${spokenSpeed(s.tts_speed, true)}. Podcast speed ${Number(s.podcast_speed || 1)} times. Google search ${searchOn ? "on" : "off"}. What's new announcement ${isWhatsNewEnabled() ? "on" : "off"}.`
+            : `שפה עברית. מודל ${spokenModel(s.model || "gemini-2.5-flash", false)}. סגנון ${persona.he}. קול בעברית ${hebrewVoiceLabel(s.hebrew_voice)}. קול באנגלית ${voiceLabel(s.english_voice)}. קצב דיבור ${spokenSpeed(s.tts_speed, false)}. מהירות פודקאסטים ${Number(s.podcast_speed || 1)}. חיפוש גוגל ${searchOn ? "פועל" : "כבוי"}. הודעת מה חדש ${isWhatsNewEnabled() ? "פועלת" : "כבויה"}.`;
+        return say(summary);
+    }
+
+    // Star (or no key) returns to the main menu, as before
     r.redirect(`${CONFIG.BASE_URL}/twiml`);
     res.type("text/xml").send(r.toString());
 });
 
 /**
  * AI Model Selection Sub-menu: /chat/models-menu
+ * Digits 1-9 pick from the same model list the website shows (AVAILABLE_MODELS).
  */
+const PHONE_MODEL_CHOICES = AVAILABLE_MODELS.slice(0, 9);
+
 router.all("/models-menu", async (req, res) => {
     const r = new VoiceResponse();
     const caller = req.body.From;
@@ -814,9 +891,12 @@ router.all("/models-menu", async (req, res) => {
 
     console.log(`[Settings] 🤖 [Call: ${req.body.CallSid}] Opening Model Menu (Current: ${currentModel})`);
 
+    const options = PHONE_MODEL_CHOICES
+        .map((m, i) => `${i + 1}, ${isEn ? m.spoken : m.spokenHe}`)
+        .join(". ");
     const prompt = isEn
-        ? `AI Model Menu. Current model is ${currentModel}. Press 1 for Gemini 2.5 Flash, 2 for Gemini 2.5 Flash Lite, 3 for Gemini Flash Latest, Star to return.`
-        : `תפריט מודלים. המודל הנוכחי הוא ${currentModel}. לחץ 1 לג'מיני 2.5 פלאש, 2 לג'מיני 2.5 פלאש לייט, 3 לג'מיני פלאש עדכני, כוכבית לחזרה.`;
+        ? `AI model. Current model is ${spokenModel(currentModel, true)}. Press ${options}. Star to return.`
+        : `מודל בינה מלאכותית. המודל הנוכחי הוא ${spokenModel(currentModel, false)}. לחץ ${options}. כוכבית לחזרה.`;
 
     await gatherPlayOrSay(
         r,
@@ -824,7 +904,7 @@ router.all("/models-menu", async (req, res) => {
         `${CONFIG.BASE_URL}/chat/models-action`,
         1,
         8,
-        { voice: isEn ? user.settings?.english_voice : user.settings?.hebrew_voice }
+        settingsVoiceOpts(user, isEn)
     );
 
     r.redirect(`${CONFIG.BASE_URL}/chat/settings`);
@@ -853,20 +933,12 @@ router.all("/models-action", async (req, res) => {
         return res.type("text/xml").send(r.toString());
     }
 
-    const modelMap = {
-        "1": "gemini-2.5-flash",
-        "2": "gemini-2.5-flash-lite",
-        "3": "gemini-flash-latest"
-    };
-
-    const selectedModel = modelMap[key];
-    if (selectedModel) {
-        await updateUserSettings(caller, { model: selectedModel });
-        console.log(`[Settings] ✅ Model updated to: ${selectedModel}`);
-        const msg = isEn ? `Model set to ${selectedModel}.` : `המודל הוגדר ל-${selectedModel}.`;
-        await playInterruptible(r, msg, `${CONFIG.BASE_URL}/chat/settings`, {
-            voice: isEn ? user.settings?.english_voice : user.settings?.hebrew_voice
-        });
+    const selected = PHONE_MODEL_CHOICES[Number(key) - 1];
+    if (selected) {
+        await updateUserSettings(caller, { model: selected.id });
+        console.log(`[Settings] ✅ Model updated to: ${selected.id}`);
+        const msg = isEn ? `Model set to ${selected.name}.` : `המודל הוגדר ל${selected.nameHe}.`;
+        await playInterruptible(r, msg, `${CONFIG.BASE_URL}/chat/settings`, settingsVoiceOpts(user, isEn));
     }
 
     r.redirect(`${CONFIG.BASE_URL}/chat/settings`);
