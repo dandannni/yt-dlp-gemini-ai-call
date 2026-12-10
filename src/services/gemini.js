@@ -422,6 +422,8 @@ async function runWithKeyAndModelFallback({
     totalBudgetMs = 26000,
     searchBudgetMs = 15000,
     tag = "Gemini",
+    modelOrder = null,
+    timeoutSkipsModel = false,
     attemptFn
 }) {
     const keys = CONFIG.GEMINI_KEYS;
@@ -429,7 +431,9 @@ async function runWithKeyAndModelFallback({
         return { ok: false, errorType: "no_keys", errorDetail: "Missing GEMINI_API_KEY" };
     }
 
-    const candidateModels = buildCandidateModels(preferredModel, { requireMultimodal, requireTools });
+    const candidateModels = Array.isArray(modelOrder) && modelOrder.length
+        ? Array.from(new Set(modelOrder.filter(m => m && !((requireMultimodal || requireTools) && isGemmaModel(m)))))
+        : buildCandidateModels(preferredModel, { requireMultimodal, requireTools });
     const deadline = Date.now() + totalBudgetMs;
     const recordedErrors = [];
     const triedModels = [];
@@ -499,6 +503,8 @@ async function runWithKeyAndModelFallback({
                 if (info.isTimeout) {
                     recordedErrors.push({ type: "timeout", summary: info.msg.slice(0, 120) });
                     console.warn(`[Gemini] ⏱️ ${tag} timeout on Key #${keyIdx + 1} (${modelName}${useSearch ? " + Search" : ""})`);
+                    // A slow model is slow on every key: when time is tight, move to the next model.
+                    if (timeoutSkipsModel) return null;
                     continue;
                 }
 
@@ -696,26 +702,41 @@ If the audio contains only silence, background noise, or no recognizable speech,
     return res.ok ? res.value : null;
 }
 
+// Fast, free-tier, audio + tool capable models for the voice router, fastest first.
+export const ROUTER_MODELS = ["gemini-2.5-flash-lite", "gemini-2.5-flash"];
+const ROUTER_CALL_TIMEOUT_MS = 5000;
+const ROUTER_TOTAL_BUDGET_MS = 9000;
+
 export async function analyzeAudioIntent(base64Audio, preferredModel = "gemini-2.5-flash", mimeType = "audio/mp3") {
     if (CONFIG.GEMINI_KEYS.length === 0) {
         console.warn("[Gemini] ⚠️ No GEMINI_API_KEY configured!");
         return null;
     }
 
-    console.log(`[Gemini] 🧠 Routing audio intent (Preferred: ${sanitizePreferredModel(preferredModel)}, ${CONFIG.GEMINI_KEYS.length} keys available)...`);
+    console.log(`[Gemini] 🧠 Routing audio intent (Models: ${ROUTER_MODELS.join(", ")}, ${CONFIG.GEMINI_KEYS.length} keys available)...`);
 
+    // The router runs inside a Twilio webhook (15s limit), so it uses fast models with thinking off,
+    // not the user's chat model: "latest"/3.x models took 13-30s per audio clip and every search failed.
     const res = await runWithKeyAndModelFallback({
         preferredModel,
         allowSearch: false,
         requireMultimodal: true,
         requireTools: true,
         tag: "Router",
+        modelOrder: [...ROUTER_MODELS, sanitizePreferredModel(preferredModel)],
+        timeoutMs: ROUTER_CALL_TIMEOUT_MS,
+        totalBudgetMs: ROUTER_TOTAL_BUDGET_MS,
+        timeoutSkipsModel: true,
         attemptFn: async ({ genAI, modelName, keyIdx }) => {
-            const model = genAI.getGenerativeModel({
+            const modelParams = {
                 model: modelName,
                 tools: [ROUTER_TOOL],
                 systemInstruction: ROUTER_PROMPT
-            }, { apiVersion: "v1beta" });
+            };
+            if (/^gemini-2\.5-flash/.test(modelName)) {
+                modelParams.generationConfig = { thinkingConfig: { thinkingBudget: 0 } };
+            }
+            const model = genAI.getGenerativeModel(modelParams, { apiVersion: "v1beta" });
 
             const result = await model.generateContent([
                 { inlineData: { mimeType: mimeType || "audio/mp3", data: base64Audio } }
