@@ -152,7 +152,7 @@ async function buildMoodSet(moodKey, played = [], model) {
     return shuffle(songs);
 }
 
-function startDjSet(callSid, moodKey, songs, isEn) {
+function startDjSet(callSid, moodKey, songs, isEn, phone = null) {
     const mood = DJ_MOODS[moodKey];
     const dj = djSessions.get(callSid) || { moodKey, played: [] };
     dj.moodKey = moodKey;
@@ -179,7 +179,7 @@ function startDjSet(callSid, moodKey, songs, isEn) {
     };
 
     console.log(`[DJ] 🎧 [Call: ${callSid}] Mood "${mood.id}" set of ${songs.length}: ${songs.slice(0, 3).join(" | ")}...`);
-    searchAndDownloadMusic(callSid, songs[0], { keepPlaylist: true });
+    searchAndDownloadMusic(callSid, songs[0], { keepPlaylist: true, phone });
 }
 
 /**
@@ -232,7 +232,7 @@ router.all("/select", async (req, res) => {
     // New mood = fresh history for this call
     djSessions.set(callSid, { moodKey: key, played: [] });
     const songs = await buildMoodSet(key, [], user.settings?.dj_model);
-    startDjSet(callSid, key, songs, isEn);
+    startDjSet(callSid, key, songs, isEn, req.body.From);
 
     const mood = DJ_MOODS[key];
     const intro = isEn
@@ -259,7 +259,7 @@ router.all("/more", async (req, res) => {
     const user = await getUser(req.body.From);
     const isEn = user.settings?.language !== "he";
     const songs = await buildMoodSet(dj.moodKey, dj.played, user.settings?.dj_model);
-    startDjSet(callSid, dj.moodKey, songs, isEn);
+    startDjSet(callSid, dj.moodKey, songs, isEn, req.body.From);
     r.redirect(`${CONFIG.BASE_URL}/music/wait-loop`);
     res.type("text/xml").send(r.toString());
 });

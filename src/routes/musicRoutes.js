@@ -303,7 +303,11 @@ router.all("/wait-loop", async (req, res) => {
         consumePendingSongOffset(req.body.CallSid);
         console.warn(`[Music] ❌ [Call: ${req.body.CallSid}] Song resolution error or timeout: "${task.query}"`);
         // Inside a playlist / AI DJ set: skip the broken song instead of stopping the music
-        if (task.keepPlaylist && getPlayerSession(req.body.CallSid).playlist?.tracks?.length > 0) {
+        // (when it was the last song and there is no refill, fall through to the "could not find" message)
+        const failedPl = getPlayerSession(req.body.CallSid).playlist;
+        const hasMore = failedPl?.tracks?.length > 0 &&
+            ((failedPl.currentIndex || 0) + 1 < failedPl.tracks.length || failedPl.refillUrl);
+        if (task.keepPlaylist && hasMore) {
             musicQueue.delete(req.body.CallSid);
             r.redirect(`${CONFIG.BASE_URL}/player-post-finish`);
             return res.type("text/xml").send(r.toString());

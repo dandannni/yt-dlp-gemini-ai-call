@@ -176,6 +176,11 @@ function extractStreamUrl(searchQuery, clientArgs = ["--extractor-args", "youtub
         ];
 
         const child = spawn(getYtDlpBinary(), args);
+        // A blocked YouTube can hang on retries; give up so the SoundCloud fallback still has time
+        const killTimer = setTimeout(() => {
+            try { child.kill("SIGKILL"); } catch (_) {}
+            reject(new Error(YOUTUBE_TIMEOUT_MESSAGE));
+        }, YOUTUBE_LOOKUP_TIMEOUT_MS);
         let stdout = "";
         let stderr = "";
 
@@ -188,6 +193,7 @@ function extractStreamUrl(searchQuery, clientArgs = ["--extractor-args", "youtub
         });
 
         child.on("close", (code) => {
+            clearTimeout(killTimer);
             const elapsed = ((Date.now() - start) / 1000).toFixed(1);
             if (code === 0 && stdout.trim()) {
                 const lines = stdout.trim().split(/\r?\n/).filter(Boolean);
@@ -659,6 +665,13 @@ export function searchSourceFromSettings(settings) {
     return String(settings?.search_engine || "").startsWith("ytsearch") ? "youtube" : "soundcloud";
 }
 
+// When YouTube fails (often bot-blocked on cloud servers), callers who chose it get SoundCloud first
+// for a while, so each song doesn't wait on YouTube timing out again.
+const YOUTUBE_RETRY_AFTER_MS = 10 * 60 * 1000;
+const YOUTUBE_LOOKUP_TIMEOUT_MS = 10000;
+const YOUTUBE_TIMEOUT_MESSAGE = "YouTube lookup timed out";
+let youtubeDownUntil = 0;
+
 async function getUserSearchSource(phone) {
     try {
         const user = await getUser(phone);
@@ -774,23 +787,39 @@ export async function searchAndDownloadMusic(callSid, query, options = {}) {
 
     const tryYouTube = async () => {
         if (resolved) return;
+        const ok = await tryYouTubeTiers();
+        if (ok) youtubeDownUntil = 0;
+        else youtubeDownUntil = Date.now() + YOUTUBE_RETRY_AFTER_MS;
+    };
+
+    const tryYouTubeTiers = async () => {
         try {
             console.log(`[Music] 🔄 [Call: ${callSid}] Trying YouTube iOS/Android client for "${cleanQuery}"...`);
             resolved = await extractStreamUrl(cleanQuery, ["--extractor-args", "youtube:player_client=ios,android,tv"]);
         } catch (e2) {
             console.warn(`[Music] ⚠️ YouTube (iOS/Android) failed: ${e2.message}`);
+            // A hanging YouTube will hang again; leave the time for the other source
+            if (e2.message === YOUTUBE_TIMEOUT_MESSAGE) return false;
         }
-        if (resolved) return;
+        if (resolved) return true;
         try {
             resolved = await extractStreamUrl(`${cleanQuery} audio`, ["--extractor-args", "youtube:player_client=tv_embedded,web_embedded"]);
         } catch (e3) {
             console.warn(`[Music] ⚠️ YouTube (TV/Embedded) failed: ${e3.message}`);
         }
+        return Boolean(resolved);
     };
 
-    if (source === "youtube") {
+    if (source === "youtube" && Date.now() < youtubeDownUntil) {
+        // YouTube failed for a recent song: don't make every caller wait on it again, use it as the fallback
+        console.log(`[Music] ⏭️ [Call: ${callSid}] YouTube failed recently, trying SoundCloud first`);
+        await trySoundCloud();
+        await tryYouTube();
+    } else if (source === "youtube") {
         await tryYouTube();
         await trySoundCloud();
+        // Not found anywhere: the song is probably missing, not YouTube being blocked
+        if (!resolved) youtubeDownUntil = 0;
     } else {
         await trySoundCloud();
         await tryYouTube();
