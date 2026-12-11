@@ -121,8 +121,18 @@ function runYouTubeWarmupOnce(label) {
         ], { lowPriority: true });
         let stderr = "";
         let stdout = "";
+        const timeline = []; // [seconds since start, yt-dlp line] to see where the time goes
+        let partial = "";
         child.stdout.on("data", d => { stdout += d.toString(); });
-        child.stderr.on("data", d => { if (stderr.length < 200000) stderr += d.toString(); });
+        child.stderr.on("data", d => {
+            const text = d.toString();
+            if (stderr.length < 200000) stderr += text;
+            partial += text;
+            const parts = partial.split(/\r?\n/);
+            partial = parts.pop();
+            const t = ((Date.now() - start) / 1000).toFixed(1);
+            for (const line of parts) if (line.trim() && timeline.length < 80) timeline.push(`${t}s ${line.slice(0, 150)}`);
+        });
         const timer = setTimeout(() => killProcessGroup(child), 240000);
         child.on("close", (code) => {
             clearTimeout(timer);
@@ -130,6 +140,7 @@ function runYouTubeWarmupOnce(label) {
             const ok = code === 0 && /https?:\/\//.test(stdout);
             const usedCache = /preprocessed/i.test(stderr) ? " (log mentions preprocessed player)" : "";
             console.log(`[Music] 🔥 YouTube warm-up (${label}) ${ok ? "OK" : `failed, exit ${code}`} in ${secs}s${usedCache}${ok ? "" : `. Last yt-dlp lines:\n${ytDlpTail(stderr)}`}`);
+            console.log(`[Music] 🔥 Warm-up (${label}) timeline:\n    ${timeline.filter(l => !/\[debug\] (Proxy map|Request Handlers|Plugin directories|Loaded \d+ extractors|Optional libraries|Python |exe versions|Encodings|yt-dlp version|Lazy loading)/.test(l)).join("\n    ")}`);
             resolve(ok ? Number(secs) : null);
         });
         child.on("error", () => { clearTimeout(timer); resolve(null); });
