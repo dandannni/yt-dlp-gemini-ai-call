@@ -72,11 +72,15 @@ export function getYouTubeCookiePath() {
  * With cookies, the iOS/Android clients are dropped (they can't use cookies): the first attempt uses
  * yt-dlp's default clients and later attempts use tv + mweb.
  */
+// Signed-in default clients are tv_downgraded + web, and each needs its own JS-challenge solve
+// (21s + 14s on the free plan's CPU). tv_downgraded alone gives the audio formats, so one solve.
+const YT_SIGNED_IN_CLIENT = process.env.YOUTUBE_PLAYER_CLIENT || "tv_downgraded";
+
 export function youtubeArgs(clientArgs = [], attempt = 0) {
     const cookiePath = getYouTubeCookiePath();
     if (!cookiePath) return clientArgs;
     return attempt === 0
-        ? ["--cookies", cookiePath]
+        ? ["--cookies", cookiePath, "--extractor-args", `youtube:player_client=${YT_SIGNED_IN_CLIENT}`]
         : ["--cookies", cookiePath, "--extractor-args", "youtube:player_client=tv,mweb"];
 }
 
@@ -115,10 +119,12 @@ function runYouTubeWarmupOnce(label) {
         const cookiePath = getYouTubeCookiePath();
         if (!cookiePath) return resolve(null);
         const start = Date.now();
-        const child = spawnYtDlpGroup([
+        const warmArgs = [
             "--no-playlist", "--force-ipv4", "--socket-timeout", "15", "--verbose",
-            "--cookies", cookiePath, "-f", "bestaudio/ba/b/best", "-g", YT_WARMUP_URL
-        ], { lowPriority: true });
+            ...youtubeArgs([], 0), "-f", "bestaudio/ba/b/best", "-g", YT_WARMUP_URL
+        ];
+        console.log(`[Music] 🔥 YouTube warm-up (${label}) starting: ${youtubeCommand(warmArgs)[0]} ${HAS_YTDLP_FAST ? YTDLP_FAST_SCRIPT : "(plain yt-dlp, fast script missing)"}`);
+        const child = spawnYtDlpGroup(warmArgs, { lowPriority: true });
         let stderr = "";
         let stdout = "";
         const timeline = []; // [seconds since start, yt-dlp line] to see where the time goes
@@ -131,7 +137,7 @@ function runYouTubeWarmupOnce(label) {
             const parts = partial.split(/\r?\n/);
             partial = parts.pop();
             const t = ((Date.now() - start) / 1000).toFixed(1);
-            for (const line of parts) if (line.trim() && timeline.length < 80) timeline.push(`${t}s ${line.slice(0, 150)}`);
+            for (const line of parts) if (line.trim() && timeline.length < 120) timeline.push(`${t}s ${line.slice(0, 150)}`);
         });
         const timer = setTimeout(() => killProcessGroup(child), 240000);
         child.on("close", (code) => {
