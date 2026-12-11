@@ -7,15 +7,17 @@
  *
  * How: as soon as a song's audio URL is known, one background FFmpeg converts it to the phone
  * format (24 kbps mono 16 kHz CBR MP3) into a file. Because every MP3 frame of that format is
- * exactly 108 bytes / 36 ms, any time range maps to an exact byte range. The player then asks
- * Twilio to <Play> the song as a few back-to-back pieces: the first 15s (ready ~1-2s after the
- * conversion starts), then 15-60s, 60-180s, 180-420s and the rest. Each piece is served from disk with a
- * Content-Length, so Twilio starts playing almost at once.
+ * exactly 108 bytes / 36 ms, any time range maps to an exact byte range. The player asks Twilio
+ * to <Play> everything converted so far (at least 10s) as one piece, served from disk with a
+ * Content-Length so Twilio starts playing at once. When that piece ends, Twilio follows a
+ * <Redirect> to /player-continue, which plays the next piece from exactly where the last one
+ * ended. By then the conversion is usually done, so a song is normally 2-3 pieces.
+ * (Twilio fetches all <Play>s of one response at the same time, with a ~30s timeout, so the
+ * pieces must come one response at a time.)
  *
  * Safety nets:
  *   - SONG_STREAMING=off turns all of this off (old path everywhere).
- *   - If the first piece is not ready within a few seconds, the player uses the old path.
- *   - If a later piece is not ready in time, it is transcoded live from the source like before.
+ *   - If a piece is not ready within a few seconds, the player uses the old path from that point.
  *   - Volume changes still use the old FFmpeg path.
  *   - The finished file becomes the song cache's disk copy (track_<hash>.mp3), so replays,
  *     seeks and the MongoDB cache upload don't download the song again.
@@ -31,10 +33,8 @@ export const FRAME_BYTES = 108;          // MPEG-2 Layer III, 24 kbps, 16 kHz, n
 export const FRAME_SECONDS = 0.036;      // 576 samples / 16000 Hz
 export const BYTES_PER_SECOND = 3000;
 
-// Piece boundaries in seconds after the start offset; the last piece runs to the end.
-// Each piece is fetched when the one before it finishes, so the conversion only has to stay ahead
-// of playback: the open-ended last piece starts at 7 minutes, by which time any normal song is done.
-export const PIECE_BOUNDARIES = [15, 60, 180, 420];
+// A piece is played once at least this much audio past its start is converted
+export const MIN_PIECE_SECONDS = 10;
 // How long the player waits for the first piece before using the old path, and how long a later
 // piece may wait for the conversion (Twilio gives up on a media fetch after roughly 30s)
 const headWaitMs = () => Math.max(1000, Number(process.env.SONG_STREAM_HEAD_WAIT_MS) || 6000);
@@ -140,8 +140,9 @@ export function startSongRender(sourceUrl, { hash = "", title = "", durationHint
         "-reconnect", "1",
         "-reconnect_streamed", "1",
         "-reconnect_delay_max", "5",
-        "-probesize", "524288",
-        "-analyzeduration", "2000000",
+        // Small probe: a 512 KB probe made SoundCloud's HLS wait ~3.6s before the first audio
+        "-probesize", "131072",
+        "-analyzeduration", "500000",
         "-i", sourceUrl,
         "-vn", "-map", "0:a:0",
         "-c:a", "libmp3lame", "-b:a", "24k", "-ac", "1", "-ar", "16000",
@@ -326,6 +327,12 @@ function knownDurationSeconds(job) {
     return job.durationHint || 0;
 }
 
+/** True when the song behind this player URL is fully converted and `seconds` is at (or past) its end. */
+export function isPastSongEnd(fileUrl, seconds) {
+    const job = findJobForUrl(fileUrl);
+    return Boolean(job && job.ended && job.ok && Number(seconds) >= knownDurationSeconds(job) - 1);
+}
+
 /**
  * Builds the list of URLs for Twilio to <Play> back to back, starting at `offset` seconds.
  * Returns null when the old /stream-audio path should be used instead.
@@ -339,34 +346,33 @@ export async function planSongPlayback({ fileUrl, offset = 0, volume = 1.0, call
 
     if (!job.ended) {
         const t0 = Date.now();
-        await waitForBytes(job, byteAt(start + PIECE_BOUNDARIES[0], job.dataStart), headWaitMs());
-        const headReady = job.flushed >= byteAt(start + PIECE_BOUNDARIES[0], job.dataStart);
-        if (!headReady && !job.ended) {
-            console.warn(`[SongStream] ⏱️ First piece of "${job.title}" not ready after ${Date.now() - t0}ms; using the old stream path for this play`);
-            recordFailure("SONG_STREAM_SLOW", "First piece not ready in time; used the old path", { callSid, detail: job.title });
+        const need = byteAt(start + MIN_PIECE_SECONDS, job.dataStart);
+        await waitForBytes(job, need, headWaitMs());
+        if (job.flushed < need && !job.ended) {
+            console.warn(`[SongStream] ⏱️ Piece from ${Math.round(start)}s of "${job.title}" not ready after ${Date.now() - t0}ms; using the old stream path for this play`);
+            recordFailure("SONG_STREAM_SLOW", "Song piece not ready in time; used the old path", { callSid, detail: job.title });
             return null;
         }
     }
     if (job.ended && !job.ok) return null; // conversion failed: the old path streams straight from the source
 
     const dur = knownDurationSeconds(job);
-    if (job.ended && start >= dur - 1) return null;
+    if (job.ended && start >= dur - 1) return { finished: true }; // nothing left of the song to play
 
     const q = `callSid=${encodeURIComponent(callSid)}&token=${encodeURIComponent(token)}`;
     const cb = Date.now();
     const pieceUrl = (from, to) => `${baseUrl}/song-chunk?id=${encodeURIComponent(job.id)}&from=${from}${to !== null ? `&to=${to}` : ""}&${q}&_cb=${cb}`;
 
     if (job.ended) {
-        return { urls: [pieceUrl(start, null)], jobId: job.id, mode: job.isStatic ? "cached-file" : "converted" };
+        return { url: pieceUrl(start, null), continueAt: null, jobId: job.id, mode: job.isStatic ? "cached-file" : "converted" };
     }
 
-    // The last piece is always open-ended, so a wrong length guess can't cut the song short
-    // Pieces are not trimmed by the length guess: a wrong guess must never cut a song short.
-    // A piece past the real end just plays 0.3s of silence.
-    const cuts = PIECE_BOUNDARIES.map(b => start + b);
-    const points = [start, ...cuts];
-    const urls = points.map((p, i) => pieceUrl(p, i + 1 < points.length ? points[i + 1] : null));
-    return { urls, jobId: job.id, mode: "progressive" };
+    // Still converting: play everything converted so far, and continue from where it ends.
+    // (Twilio fetches every <Play> of a response at once, so the next piece must come in a
+    // later response, after this one has played.)
+    const frames = Math.floor((alignDown(job.flushed, job.dataStart) - job.dataStart) / FRAME_BYTES);
+    const to = Number((frames * FRAME_SECONDS).toFixed(3));
+    return { url: pieceUrl(start, to), continueAt: to, jobId: job.id, mode: "progressive" };
 }
 
 function getSilentBuffer() {

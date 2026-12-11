@@ -20,7 +20,7 @@ import {
     clearLastSong
 } from "../db.js";
 import { recordFailure, trackOutboundBytes } from "./logger.js";
-import { planSongPlayback } from "./songStream.js";
+import { planSongPlayback, isPastSongEnd } from "./songStream.js";
 
 const VoiceResponse = twilio.twiml.VoiceResponse;
 // Random per-process fallback so tokens cannot be forged with a known string if TWILIO_AUTH_TOKEN is unset
@@ -643,9 +643,10 @@ export async function handlePlayerPlay(req, res) {
         }
     }
 
-    // Songs: play in back-to-back pieces from the background conversion so audio starts at once
-    // (Twilio waits for a whole <Play> response before playing). null = keep the old path above.
-    let playUrls = [playUrl];
+    // Songs: play what the background conversion has ready as one piece, served at once
+    // (Twilio waits for a whole <Play> response before playing). If more is still converting,
+    // /player-continue plays the next piece after this one. null = keep the old path above.
+    let continueAt = null;
     if (session.type === "music") {
         try {
             const plan = await planSongPlayback({
@@ -656,14 +657,22 @@ export async function handlePlayerPlay(req, res) {
                 token,
                 baseUrl: CONFIG.BASE_URL
             });
+            if (plan?.finished) {
+                // Seeked or continued to the very end of the song: finish as usual
+                session.continueAt = null;
+                r.redirect(`${CONFIG.BASE_URL}/player-post-finish`);
+                return res.type("text/xml").send(r.toString());
+            }
             if (plan) {
-                playUrls = plan.urls;
-                console.log(`[Player] 🧩 [Call: ${req.body.CallSid}] Song plays in ${plan.urls.length} piece(s) (${plan.mode})`);
+                playUrl = plan.url;
+                continueAt = plan.continueAt;
+                console.log(`[Player] 🧩 [Call: ${req.body.CallSid}] Song piece ${Math.round(offset)}s-${continueAt === null ? "end" : `${Math.round(continueAt)}s`} (${plan.mode})`);
             }
         } catch (err) {
             console.warn(`[Player] ⚠️ Piece plan failed, using the old stream path: ${err.message}`);
         }
     }
+    session.continueAt = continueAt === null ? null : { fileUrl: session.fileUrl, at: continueAt };
 
     // Remember the song (and album/playlist) so a dropped call can resume it
     if (session.type === "music") {
@@ -691,7 +700,13 @@ export async function handlePlayerPlay(req, res) {
         method: "POST",
         timeout: 0
     });
-    for (const url of playUrls) g.play(url);
+    g.play(playUrl);
+
+    if (continueAt !== null) {
+        // The rest of the song is still converting: play it next, from where this piece ends
+        r.redirect(`${CONFIG.BASE_URL}/player-continue`);
+        return res.type("text/xml").send(r.toString());
+    }
 
     const pl = session.playlist;
     const playlistContinues = session.type === "music" && pl?.tracks?.length > 0
@@ -714,6 +729,23 @@ export async function handlePlayerPlay(req, res) {
     }
 
     res.type("text/xml").send(r.toString());
+}
+
+/**
+ * The previous song piece finished playing and more of the song is converted: play from where it ended.
+ */
+export async function handlePlayerContinue(req, res) {
+    const session = getPlayerSession(req.body.CallSid);
+    const next = session.continueAt;
+    session.continueAt = null;
+    if (!next || next.fileUrl !== session.fileUrl || session.isPaused || isPastSongEnd(next.fileUrl, next.at)) {
+        // Song over (the last piece ended exactly at the end) or something changed: finish as usual
+        const r = new VoiceResponse();
+        r.redirect(`${CONFIG.BASE_URL}/player-post-finish`);
+        return res.type("text/xml").send(r.toString());
+    }
+    session.offset = next.at;
+    return handlePlayerPlay(req, res);
 }
 
 /**

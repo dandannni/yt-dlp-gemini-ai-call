@@ -12,7 +12,7 @@ import { execFileSync } from "node:child_process";
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "songstream-"));
 process.env.DOWNLOAD_DIR = dir;
 process.env.NODE_ENV = "test";
-const { startSongRender, planSongPlayback, makeSongChunkHandler, probePhoneMp3, byteAt, FRAME_BYTES } = await import("../src/services/songStream.js");
+const { startSongRender, planSongPlayback, isPastSongEnd, makeSongChunkHandler, probePhoneMp3, byteAt, FRAME_BYTES } = await import("../src/services/songStream.js");
 
 const SONG_SECONDS = 70;
 const src = path.join(dir, "src.webm");
@@ -49,13 +49,20 @@ test("pieces of a converted song join back into the whole song", async () => {
     });
     const base = `http://127.0.0.1:${app.address().port}`;
 
-    const plan = await planSongPlayback({ fileUrl: sourceUrl, offset: 0, volume: 1, callSid: "CA1", token: "t", baseUrl: base });
-    assert.ok(plan, "a piece plan is returned");
+    // Play like Twilio with /player-continue: one piece, then the next from where it ended
     const parts = [];
-    for (const url of plan.urls) {
-        const r = await fetch(url);
+    let offset = 0;
+    for (let i = 0; i < 50; i++) {
+        if (i > 0 && isPastSongEnd(sourceUrl, offset)) break; // what /player-continue checks
+        const plan = await planSongPlayback({ fileUrl: sourceUrl, offset, volume: 1, callSid: "CA1", token: "t", baseUrl: base });
+        assert.ok(plan, "a piece is planned");
+        if (plan.finished) break;
+        const r = await fetch(plan.url);
         assert.equal(r.status, 200);
         parts.push(Buffer.from(await r.arrayBuffer()));
+        if (plan.continueAt === null) break;
+        assert.ok(plan.continueAt > offset, "each piece moves forward");
+        offset = plan.continueAt;
     }
     const job = await ended;
     assert.equal(job.ok, true);
@@ -64,15 +71,16 @@ test("pieces of a converted song join back into the whole song", async () => {
 
     // Every piece except the silent ones past the end is a run of whole frames from the converted file
     const whole = fs.readFileSync(cachePath);
-    const songParts = parts.filter(p => p.length > 2000);
-    const joined = Buffer.concat(songParts);
-    assert.ok(whole.equals(joined), `pieces (${joined.length} B) equal the converted file (${whole.length} B)`);
+    const joined = Buffer.concat(parts);
+    // (the last second is not worth another round trip, so up to 1s at the very end may be skipped)
+    assert.ok(whole.subarray(0, joined.length).equals(joined), "pieces join seamlessly, nothing repeated or lost");
+    assert.ok(whole.length - joined.length < 3000, `played ${joined.length} of ${whole.length} bytes`);
     assert.ok(Math.abs(whole.length / 3000 - SONG_SECONDS) < 1, "converted length matches the song");
 
     // A seek after the conversion is one piece from the new position
     const seek = await planSongPlayback({ fileUrl: sourceUrl, offset: 30, volume: 1, callSid: "CA1", token: "t", baseUrl: base });
-    assert.equal(seek.urls.length, 1);
-    const tail = Buffer.from(await (await fetch(seek.urls[0])).arrayBuffer());
+    assert.equal(seek.continueAt, null);
+    const tail = Buffer.from(await (await fetch(seek.url)).arrayBuffer());
     assert.ok(tail.equals(whole.subarray(byteAt(30))));
 
     // Volume changes go back to the old FFmpeg path

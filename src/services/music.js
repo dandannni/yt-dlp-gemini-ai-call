@@ -512,7 +512,7 @@ export function scoreSoundCloudCandidate(query, candidate) {
 // sc_fast.py (next to this file): search once, rank, resolve only the best match (one Python process)
 const SC_FAST_SCRIPT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "sc_fast.py");
 const HAS_SC_FAST = fs.existsSync(SC_FAST_SCRIPT);
-const SC_FAST_TIMEOUT_MS = 15000;
+const SC_FAST_TIMEOUT_MS = 20000;
 
 function extractSoundCloudFast(searchQuery) {
     return new Promise((resolve, reject) => {
@@ -529,7 +529,8 @@ function extractSoundCloudFast(searchQuery) {
         };
         const timer = setTimeout(() => {
             try { child.kill("SIGKILL"); } catch (_) {}
-            done(new Error(`fast SoundCloud pick timed out after ${SC_FAST_TIMEOUT_MS / 1000}s`));
+            const steps = (stderr.match(/\[sc_fast\][^\n]*/g) || []).join(" | ") || "no output";
+            done(new Error(`fast SoundCloud pick timed out after ${SC_FAST_TIMEOUT_MS / 1000}s (got to: ${steps})`));
         }, SC_FAST_TIMEOUT_MS);
         child.stdout.on("data", (d) => { stdout += d.toString(); });
         child.stderr.on("data", (d) => { stderr = (stderr + d.toString()).slice(-600); });
@@ -540,7 +541,7 @@ function extractSoundCloudFast(searchQuery) {
             try { obj = line ? JSON.parse(line) : null; } catch (_) {}
             const elapsed = ((Date.now() - start) / 1000).toFixed(1);
             if (obj?.picks?.length) {
-                console.log(`[Music] 🎚️ SoundCloud picks for "${searchQuery}" (fast, ${elapsed}s): ${obj.picks.map(p => `${p[0]}:${p[1]}`).join(" | ")}`);
+                console.log(`[Music] 🎚️ SoundCloud picks for "${searchQuery}" (fast, ${elapsed}s): ${obj.picks.map(p => `${p[0]}:${p[1]}`).join(" | ")}${obj.timings ? ` [${obj.timings.join(", ")}]` : ""}`);
             }
             if (code === 0 && obj?.url && /^https?:\/\//.test(obj.url)) {
                 return done(null, { title: obj.title || searchQuery, url: obj.url, duration: Number(obj.duration) || 0, elapsed });
@@ -559,7 +560,6 @@ export async function extractSoundCloudStream(searchQuery) {
         try {
             return await extractSoundCloudFast(searchQuery);
         } catch (err) {
-            if (/no SoundCloud results/.test(err.message)) throw err; // nothing to find, the slow path won't either
             console.warn(`[Music] ⚠️ Fast SoundCloud pick failed (${String(err.message).slice(0, 140)}); using the full search`);
         }
     }
