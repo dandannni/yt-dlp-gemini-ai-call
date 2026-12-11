@@ -2,6 +2,7 @@ import { spawn } from "child_process";
 import path from "path";
 import fs from "fs";
 import crypto from "crypto";
+import { fileURLToPath } from "url";
 import { CONFIG } from "../config.js";
 import { findMatchingTrackInGridFS, listGridFSTracks, getUser } from "../db.js";
 import { recordFailure } from "./logger.js";
@@ -82,13 +83,74 @@ export function youtubeArgs(clientArgs = [], attempt = 0) {
 // yt-dlp starts a node child to solve YouTube's JS challenge. Killing only yt-dlp leaves that
 // node process eating the tiny Render CPU, which made the SoundCloud fallback take 24s.
 // So YouTube lookups run in their own process group and the whole group is killed.
+// scripts/ytdlp_fast.py = yt-dlp with the preprocessed-player cache on, so YouTube's JS
+// challenge doesn't re-parse the 2.5 MB player script on every lookup (most of the time on a small CPU).
+const YTDLP_FAST_SCRIPT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../scripts/ytdlp_fast.py");
+const HAS_YTDLP_FAST = fs.existsSync(YTDLP_FAST_SCRIPT);
+
+function youtubeCommand(args) {
+    return HAS_YTDLP_FAST ? ["python3", [YTDLP_FAST_SCRIPT, ...args]] : [getYtDlpBinary(), args];
+}
+
 function spawnYtDlpGroup(args, { lowPriority = false } = {}) {
+    const [cmd, cmdArgs] = youtubeCommand(args);
     // Low priority (nice 19): a slow YouTube JS-challenge solve must not starve the
     // SoundCloud backup or the FFmpeg stream the caller is listening to.
     if (lowPriority && process.platform === "linux") {
-        return spawn("nice", ["-n", "19", getYtDlpBinary(), ...args], { detached: true });
+        return spawn("nice", ["-n", "19", cmd, ...cmdArgs], { detached: true });
     }
-    return spawn(getYtDlpBinary(), args, { detached: true });
+    return spawn(cmd, cmdArgs, { detached: true });
+}
+
+/**
+ * Warm YouTube's solver cache so a caller's first song doesn't pay for parsing the player:
+ * once shortly after boot (cold, then warm, both timed in the logs) and again every 3 hours,
+ * since YouTube changes its player every few days. Only runs when YouTube cookies are set.
+ */
+const YT_WARMUP_URL = "https://www.youtube.com/watch?v=dQw4w9WgXcQ";
+let ytWarmupRunning = false;
+
+function runYouTubeWarmupOnce(label) {
+    return new Promise((resolve) => {
+        const cookiePath = getYouTubeCookiePath();
+        if (!cookiePath) return resolve(null);
+        const start = Date.now();
+        const child = spawnYtDlpGroup([
+            "--no-playlist", "--force-ipv4", "--socket-timeout", "15", "--verbose",
+            "--cookies", cookiePath, "-f", "bestaudio/ba/b/best", "-g", YT_WARMUP_URL
+        ], { lowPriority: true });
+        let stderr = "";
+        let stdout = "";
+        child.stdout.on("data", d => { stdout += d.toString(); });
+        child.stderr.on("data", d => { if (stderr.length < 200000) stderr += d.toString(); });
+        const timer = setTimeout(() => killProcessGroup(child), 240000);
+        child.on("close", (code) => {
+            clearTimeout(timer);
+            const secs = ((Date.now() - start) / 1000).toFixed(1);
+            const ok = code === 0 && /https?:\/\//.test(stdout);
+            const usedCache = /preprocessed/i.test(stderr) ? " (log mentions preprocessed player)" : "";
+            console.log(`[Music] 🔥 YouTube warm-up (${label}) ${ok ? "OK" : `failed, exit ${code}`} in ${secs}s${usedCache}${ok ? "" : `. Last yt-dlp lines:\n${ytDlpTail(stderr)}`}`);
+            resolve(ok ? Number(secs) : null);
+        });
+        child.on("error", () => { clearTimeout(timer); resolve(null); });
+    });
+}
+
+async function runYouTubeWarmup() {
+    if (ytWarmupRunning || !getYouTubeCookiePath()) return;
+    ytWarmupRunning = true;
+    try {
+        await runYouTubeWarmupOnce("cold");
+        await runYouTubeWarmupOnce("warm");
+    } finally {
+        ytWarmupRunning = false;
+    }
+}
+
+export function startYouTubeWarmup() {
+    if (process.env.NODE_ENV === "test") return;
+    setTimeout(() => { runYouTubeWarmup().catch(() => {}); }, 45000).unref?.();
+    setInterval(() => { runYouTubeWarmup().catch(() => {}); }, 3 * 60 * 60 * 1000).unref?.();
 }
 
 // Signed-in lookups that miss the call's deadline keep running in the background (one at a time)
@@ -401,6 +463,34 @@ function downloadAudioToDisk(searchQuery, trackHash) {
  * Tier 1: SoundCloud Stream (Fast, reliable & immune to YouTube datacenter bot checks)
  * Uses scsearch6 to fetch candidates, ignores DRM tracks, and skips 30s previews
  */
+const SC_VARIANT_WORDS = ["remix", "dj", "cover", "edit", "mashup", "bootleg", "nightcore", "sped up", "speed up",
+    "slowed", "reverb", "8d", "karaoke", "instrumental", "breakbeat", "flip", "rework", "live", "acoustic", "piano",
+    "lofi", "lo-fi", "tiktok", "mix", "version", "original by", "type beat", "bass boosted"];
+
+/**
+ * Scores a SoundCloud search result: query words found in the title count up; remix/cover/DJ
+ * words the caller didn't ask for, previews and very short or very long tracks count down.
+ */
+export function scoreSoundCloudCandidate(query, candidate) {
+    const norm = (t) => ` ${String(t || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9\u0590-\u05ff\s-]/g, " ").replace(/\s+/g, " ").trim()} `;
+    const q = norm(query);
+    const title = norm(candidate.title);
+    const words = q.trim().split(" ").filter(w => w.length >= 2 && !["by", "the", "and", "ft", "feat"].includes(w));
+    let score = 0;
+    for (const w of words) if (title.includes(` ${w} `) || title.includes(w)) score += 10;
+    for (const v of SC_VARIANT_WORDS) {
+        if (title.includes(` ${v} `) && !q.includes(` ${v} `)) score -= 15;
+    }
+    if (String(candidate.url || "").includes("/preview/")) score -= 40;
+    const d = Number(candidate.duration) || 0;
+    if (d) {
+        if (d < 60) score -= 30;
+        else if (d > 600) score -= 15;
+        else if (d >= 120 && d <= 330) score += 5;
+    }
+    return score;
+}
+
 export function extractSoundCloudStream(searchQuery) {
     return new Promise((resolve, reject) => {
         const start = Date.now();
@@ -413,7 +503,7 @@ export function extractSoundCloudStream(searchQuery) {
             "--no-abort-on-error",
             "-f", "bestaudio/best",
             "-g",
-            "--print", "%(title)s",
+            "--print", "SCMETA\t%(duration)s\t%(title)s",
             `scsearch6:${searchQuery}`
         ];
 
@@ -432,17 +522,25 @@ export function extractSoundCloudStream(searchQuery) {
         child.on("close", () => {
             const lines = stdout.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
             const candidates = [];
-            for (let i = 0; i < lines.length; i++) {
-                const line = lines[i];
-                if (line.startsWith("http://") || line.startsWith("https://")) {
-                    const title = (i > 0 && !lines[i - 1].startsWith("http")) ? lines[i - 1] : searchQuery;
-                    candidates.push({ title, url: line });
+            let meta = null;
+            for (const line of lines) {
+                if (line.startsWith("SCMETA")) {
+                    const [, dur, ...rest] = line.split("\t");
+                    meta = { duration: Number(dur) || 0, title: rest.join("\t") || searchQuery };
+                } else if (line.startsWith("http://") || line.startsWith("https://")) {
+                    candidates.push({ title: meta?.title || searchQuery, duration: meta?.duration || 0, url: line, order: candidates.length });
+                    meta = null;
                 }
             }
 
-            // Prefer non-preview full tracks
-            const fullTrack = candidates.find(c => !c.url.includes("/preview/"));
-            const chosen = fullTrack || candidates[0];
+            // Pick the original song, not a DJ remix, cover or 30s preview
+            const ranked = candidates
+                .map(c => ({ ...c, score: scoreSoundCloudCandidate(searchQuery, c) }))
+                .sort((a, b) => b.score - a.score || a.order - b.order);
+            const chosen = ranked[0];
+            if (ranked.length > 1) {
+                console.log(`[Music] 🎚️ SoundCloud picks for "${searchQuery}": ${ranked.slice(0, 4).map(c => `${c.score}:${c.title.slice(0, 40)}`).join(" | ")}`);
+            }
 
             if (chosen && chosen.url) {
                 const elapsed = ((Date.now() - start) / 1000).toFixed(1);

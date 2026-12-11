@@ -10,7 +10,7 @@ import crypto from "crypto";
 import { CONFIG, resolveSafeFilePath } from "./src/config.js";
 import { initDB, saveTrackToGridFS, ensureTrackCachedOnDisk } from "./src/db.js";
 import { warmupStaticPrompts } from "./src/services/tts.js";
-import { ensureYtDlpBinary } from "./src/services/music.js";
+import { ensureYtDlpBinary, startYouTubeWarmup } from "./src/services/music.js";
 import { attachMediaStreamServer } from "./src/services/liveCall.js";
 import { warmupWhatsNew, clearCallWelcome } from "./src/services/whatsNew.js";
 import { recordFailure, trackOutboundBytes, getFailureSummary, metrics } from "./src/services/logger.js";
@@ -341,6 +341,7 @@ async function startServer() {
         warmupWhatsNew().catch(() => {});
         startKeepAlive();
         ensureYtDlpBinary().catch((err) => console.warn("[Startup] yt-dlp binary check:", err.message));
+        startYouTubeWarmup(); // pre-solves YouTube's player challenge in the background (only with cookies)
         // NOTE: Startup podcast bulk-downloading removed to prevent Render 512MB OOM crashes and 5GB bandwidth exhaustion!
         // Podcasts now stream on-demand in 0.14s at 20kbps directly via FFmpeg HTTP Range / pipe!
     });
