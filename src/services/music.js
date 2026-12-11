@@ -6,7 +6,8 @@ import { fileURLToPath } from "url";
 import { CONFIG } from "../config.js";
 import { findMatchingTrackInGridFS, listGridFSTracks, getUser } from "../db.js";
 import { recordFailure } from "./logger.js";
-import { findCachedSong, recordSongPlay } from "./songCache.js";
+import { findCachedSong, recordSongPlay, songCacheFilename, enforceDiskLimit } from "./songCache.js";
+import { startSongRender } from "./songStream.js";
 
 export const musicQueue = new Map();
 
@@ -508,7 +509,64 @@ export function scoreSoundCloudCandidate(query, candidate) {
     return score;
 }
 
-export function extractSoundCloudStream(searchQuery) {
+// sc_fast.py (next to this file): search once, rank, resolve only the best match (one Python process)
+const SC_FAST_SCRIPT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "sc_fast.py");
+const HAS_SC_FAST = fs.existsSync(SC_FAST_SCRIPT);
+const SC_FAST_TIMEOUT_MS = 15000;
+
+function extractSoundCloudFast(searchQuery) {
+    return new Promise((resolve, reject) => {
+        const start = Date.now();
+        const child = spawn("python3", [SC_FAST_SCRIPT, searchQuery, "6"]);
+        let stdout = "";
+        let stderr = "";
+        let settled = false;
+        const done = (err, value) => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            err ? reject(err) : resolve(value);
+        };
+        const timer = setTimeout(() => {
+            try { child.kill("SIGKILL"); } catch (_) {}
+            done(new Error(`fast SoundCloud pick timed out after ${SC_FAST_TIMEOUT_MS / 1000}s`));
+        }, SC_FAST_TIMEOUT_MS);
+        child.stdout.on("data", (d) => { stdout += d.toString(); });
+        child.stderr.on("data", (d) => { stderr = (stderr + d.toString()).slice(-600); });
+        child.on("error", (e) => done(e));
+        child.on("close", (code) => {
+            const line = stdout.split(/\r?\n/).reverse().find(l => l.trim().startsWith("{"));
+            let obj = null;
+            try { obj = line ? JSON.parse(line) : null; } catch (_) {}
+            const elapsed = ((Date.now() - start) / 1000).toFixed(1);
+            if (obj?.picks?.length) {
+                console.log(`[Music] 🎚️ SoundCloud picks for "${searchQuery}" (fast, ${elapsed}s): ${obj.picks.map(p => `${p[0]}:${p[1]}`).join(" | ")}`);
+            }
+            if (code === 0 && obj?.url && /^https?:\/\//.test(obj.url)) {
+                return done(null, { title: obj.title || searchQuery, url: obj.url, duration: Number(obj.duration) || 0, elapsed });
+            }
+            done(new Error(obj?.error || stderr.trim().split(/\r?\n/).pop() || `sc_fast exit ${code}`));
+        });
+    });
+}
+
+/**
+ * Finds a SoundCloud stream for a song: the fast one-result pick first, and the original
+ * resolve-all-6 search if that fails (e.g. yt-dlp's Python API changed).
+ */
+export async function extractSoundCloudStream(searchQuery) {
+    if (HAS_SC_FAST && process.env.SC_FAST_PICK !== "off") {
+        try {
+            return await extractSoundCloudFast(searchQuery);
+        } catch (err) {
+            if (/no SoundCloud results/.test(err.message)) throw err; // nothing to find, the slow path won't either
+            console.warn(`[Music] ⚠️ Fast SoundCloud pick failed (${String(err.message).slice(0, 140)}); using the full search`);
+        }
+    }
+    return extractSoundCloudStreamAll(searchQuery);
+}
+
+function extractSoundCloudStreamAll(searchQuery) {
     return new Promise((resolve, reject) => {
         const start = Date.now();
         const args = [
@@ -561,7 +619,7 @@ export function extractSoundCloudStream(searchQuery) {
 
             if (chosen && chosen.url) {
                 const elapsed = ((Date.now() - start) / 1000).toFixed(1);
-                resolve({ title: chosen.title, url: chosen.url, elapsed });
+                resolve({ title: chosen.title, url: chosen.url, duration: chosen.duration || 0, elapsed });
             } else {
                 reject(new Error("No playable SoundCloud stream found"));
             }
@@ -934,6 +992,27 @@ async function getUserSearchSource(phone) {
 }
 
 /**
+ * Starts the background phone-format conversion the player streams from (src/services/songStream.js)
+ * and counts the play once it ends: the finished file is the song cache's disk copy, so the cache
+ * never downloads the song a second time. With streaming off it counts the play right away, as before.
+ */
+function startSongConversion(trackHash, cleanQuery, title, url, durationHint = 0) {
+    const cachePath = CONFIG.SONG_CACHE.ENABLED ? path.resolve(CONFIG.DOWNLOAD_DIR, songCacheFilename(trackHash)) : null;
+    const job = startSongRender(url, {
+        hash: trackHash,
+        title,
+        durationHint,
+        cachePath,
+        maxCacheSeconds: CONFIG.SONG_CACHE.MAX_SECONDS,
+        onEnd: (j) => {
+            if (j.cached) enforceDiskLimit();
+            recordSongPlay(trackHash, { query: cleanQuery, title, source: j.ok && j.cached ? j.path : url });
+        }
+    });
+    if (!job) recordSongPlay(trackHash, { query: cleanQuery, title, source: url });
+}
+
+/**
  * Main Search & Prepare Music Flow
  */
 export async function searchAndDownloadMusic(callSid, query, options = {}) {
@@ -1011,7 +1090,7 @@ export async function searchAndDownloadMusic(callSid, query, options = {}) {
             query: cached.title,
             keepPlaylist: Boolean(options.keepPlaylist)
         });
-        recordSongPlay(trackHash, { query: cleanQuery, title: cached.title, source: cached.url });
+        startSongConversion(trackHash, cleanQuery, cached.title, cached.url, cached.duration);
         return;
     }
 
@@ -1105,6 +1184,7 @@ export async function searchAndDownloadMusic(callSid, query, options = {}) {
             streamUrlCache.set(trackHash, {
                 title: resolved.title,
                 url: resolved.url,
+                duration: resolved.duration || 0,
                 timestamp: Date.now()
             });
         }
@@ -1116,12 +1196,17 @@ export async function searchAndDownloadMusic(callSid, query, options = {}) {
             keepPlaylist: Boolean(options.keepPlaylist)
         });
 
-        // Count the play; songs requested often get saved so they survive yt-dlp breakages
-        recordSongPlay(trackHash, {
-            query: cleanQuery,
-            title: resolved.title,
-            source: resolved.isLocal ? path.resolve(CONFIG.DOWNLOAD_DIR, `track_${trackHash}.mp3`) : resolved.url
-        });
+        // Count the play; songs requested often get saved so they survive yt-dlp breakages.
+        // Remote songs start converting now, so the first piece is ready when the caller is handed over.
+        if (resolved.isLocal) {
+            recordSongPlay(trackHash, {
+                query: cleanQuery,
+                title: resolved.title,
+                source: path.resolve(CONFIG.DOWNLOAD_DIR, `track_${trackHash}.mp3`)
+            });
+        } else {
+            startSongConversion(trackHash, cleanQuery, resolved.title, resolved.url, resolved.duration);
+        }
     } else {
         console.error(`[Music] ❌ [Call: ${callSid}] Could not resolve song: "${cleanQuery}"`);
         recordFailure("MUSIC_SEARCH", `All 4 tiers failed to resolve song`, { callSid, detail: cleanQuery });

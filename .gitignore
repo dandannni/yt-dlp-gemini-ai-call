@@ -27,3 +27,7 @@ tmp/
 public/tracks/
 public/*.mp3
 scripts/
+
+# Runtime downloads and Python bytecode
+bin/
+__pycache__/

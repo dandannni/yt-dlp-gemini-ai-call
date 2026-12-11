@@ -25,8 +25,10 @@ import {
     handlePlayerSave,
     handlePlayerPostFinish,
     verifyStreamToken,
-    saveActivePlaybackProgress
+    saveActivePlaybackProgress,
+    playerSessions
 } from "./src/services/player.js";
+import { makeSongChunkHandler } from "./src/services/songStream.js";
 
 // Route Modules
 import mainMenuRoutes from "./src/routes/mainMenu.js";
@@ -56,7 +58,7 @@ app.use((req, res, next) => {
         CONFIG.BASE_URL = `${proto}://${fwdHost}`.replace(/\/$/, "");
     }
 
-    const isAudioPath = req.path.startsWith("/audio") || req.path.startsWith("/tracks") || req.path === "/stream-audio" || (req.path.startsWith("/music/") && req.path.endsWith(".mp3"));
+    const isAudioPath = req.path.startsWith("/audio") || req.path.startsWith("/tracks") || req.path === "/stream-audio" || req.path === "/song-chunk" || (req.path.startsWith("/music/") && req.path.endsWith(".mp3"));
     const isHealthPath = req.path === "/health" || req.path === "/ping" || req.path === "/" || req.path === "/favicon.ico";
     const isAppPath = req.path === "/app" || req.path.startsWith("/app/");
     const callSid = req.body?.CallSid || req.query?.callSid || null;
@@ -269,6 +271,8 @@ app.get("/music/:filename", serveAudioFile); // backward compatibility alias
 // Universal Streaming & Seeking Player Engine (FFmpeg -ss offset)
 // ------------------------------------------------------------------------------
 app.get("/stream-audio", handleStreamAudio);
+// Song pieces from the background conversion (see src/services/songStream.js)
+app.get("/song-chunk", makeSongChunkHandler({ verifyStreamToken, hasSession: (sid) => playerSessions.has(sid) }));
 app.all("/player-play", handlePlayerPlay);
 app.all("/player-action", handlePlayerAction);
 app.all("/player-volume-action", handlePlayerVolume);
