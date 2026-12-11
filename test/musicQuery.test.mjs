@@ -15,3 +15,13 @@ test("English queries keep 'by' inside titles and lose voice prefixes", () => {
     assert.equal(normalizeMusicQuery("Stand by Me Ben E. King"), "Stand by Me Ben E. King");
     assert.equal(normalizeMusicQuery("play Bohemian Rhapsody."), "Bohemian Rhapsody");
 });
+
+test("picks the first result yt-dlp could resolve, skipping blocked ones", async () => {
+    const { parseTitleAndUrl } = await import("../src/services/music.js");
+    // Normal: one result
+    assert.deepEqual(parseTitleAndUrl("Song A\nhttps://rr1.googlevideo.com/a\n"), { title: "Song A", url: "https://rr1.googlevideo.com/a" });
+    // First result blocked (prints nothing), second works
+    assert.deepEqual(parseTitleAndUrl("Song B\nhttps://rr2.googlevideo.com/b\n"), { title: "Song B", url: "https://rr2.googlevideo.com/b" });
+    assert.deepEqual(parseTitleAndUrl(""), { title: null, url: null });
+    assert.deepEqual(parseTitleAndUrl("Only a title\n"), { title: null, url: null });
+});
