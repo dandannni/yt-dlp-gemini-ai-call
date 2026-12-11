@@ -9,13 +9,14 @@
     "test": "node --test --test-force-exit test/*.test.mjs"
   },
   "dependencies": {
-    "express": "4.22.3",
-    "twilio": "5.13.1",
-    "dotenv": "16.6.1",
     "@google/generative-ai": "0.24.1",
-    "uuid": "9.0.1",
+    "dotenv": "16.6.1",
+    "express": "4.22.3",
     "mongodb": "6.22.0",
     "rss-parser": "3.13.0",
+    "twilio": "5.13.1",
+    "undici": "7.30.5",
+    "uuid": "9.0.1",
     "ws": "8.23.2"
   },
   "engines": {

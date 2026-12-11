@@ -42,6 +42,7 @@ import {
     openTrackPreviewStream
 } from "../db.js";
 import { getFailureSummary, trackOutboundBytes } from "../services/logger.js";
+import { ffmpegProxyArgs, warpFetch } from "../services/warp.js";
 import {
     chatWithGemini,
     summarizeChatSoFar,
@@ -930,7 +931,7 @@ router.get("/api/podcasts/stream", appMiddleware, asyncHandler(async (req, res) 
 
     const ctrl = new AbortController();
     req.on("close", () => { try { ctrl.abort(); } catch (_) {} });
-    const upstream = await fetch(targetUrl, {
+    const upstream = await warpFetch(targetUrl, {
         headers,
         redirect: "follow",
         signal: ctrl.signal
@@ -1072,6 +1073,7 @@ function streamFfmpegMp3(req, res, inputUrl) {
     });
     const ff = spawn("ffmpeg", [
         "-y",
+        ...ffmpegProxyArgs(inputUrl),
         "-i", inputUrl,
         "-vn",
         "-t", "240",
