@@ -87,9 +87,9 @@ export function youtubeArgs(clientArgs = [], attempt = 0) {
 // yt-dlp starts a node child to solve YouTube's JS challenge. Killing only yt-dlp leaves that
 // node process eating the tiny Render CPU, which made the SoundCloud fallback take 24s.
 // So YouTube lookups run in their own process group and the whole group is killed.
-// scripts/ytdlp_fast.py = yt-dlp with the preprocessed-player cache on, so YouTube's JS
+// ytdlp_fast.py (next to this file) = yt-dlp with the preprocessed-player cache on, so YouTube's JS
 // challenge doesn't re-parse the 2.5 MB player script on every lookup (most of the time on a small CPU).
-const YTDLP_FAST_SCRIPT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../scripts/ytdlp_fast.py");
+const YTDLP_FAST_SCRIPT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "ytdlp_fast.py");
 const HAS_YTDLP_FAST = fs.existsSync(YTDLP_FAST_SCRIPT);
 
 function youtubeCommand(args) {
