@@ -24,6 +24,7 @@ import {
     handlePlayerVolume,
     handlePlayerSave,
     handlePlayerPostFinish,
+    handlePlayerContinue,
     verifyStreamToken,
     saveActivePlaybackProgress,
     playerSessions
@@ -278,6 +279,7 @@ app.all("/player-action", handlePlayerAction);
 app.all("/player-volume-action", handlePlayerVolume);
 app.all("/player-save-menu", handlePlayerSave);
 app.all("/player-post-finish", handlePlayerPostFinish);
+app.all("/player-continue", handlePlayerContinue); // next song piece while the song is still converting
 
 // ------------------------------------------------------------------------------
 // Mount Modular IVR Subsystems

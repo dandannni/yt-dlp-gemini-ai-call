@@ -13,7 +13,18 @@ Prints one JSON line: {"title", "duration", "url", "webpage_url", "picks"} or {"
 import json
 import re
 import sys
+import time
 import unicodedata
+
+T0 = time.monotonic()
+TIMINGS = []
+
+
+def mark(label):
+    """Record how long each step took (the server logs it, to see where a slow pick spends its time)."""
+    t = round(time.monotonic() - T0, 1)
+    TIMINGS.append(f"{label} {t}s")
+    print(f"[sc_fast] {t}s {label}", file=sys.stderr, flush=True)
 
 VARIANT_WORDS = ["remix", "dj", "cover", "edit", "mashup", "bootleg", "nightcore", "sped up", "speed up",
                  "slowed", "reverb", "8d", "karaoke", "instrumental", "breakbeat", "flip", "rework", "live", "acoustic", "piano",
@@ -68,7 +79,9 @@ def main():
     query = sys.argv[1].strip()
     count = max(1, min(10, int(sys.argv[2]) if len(sys.argv) > 2 else 6))
 
+    mark("python started")
     import yt_dlp
+    mark("yt-dlp loaded")
 
     base = {
         "quiet": True,
@@ -85,6 +98,7 @@ def main():
     except Exception as exc:
         print(json.dumps({"error": f"search failed: {str(exc)[:160]}"}))
         return 1
+    mark("searched")
     entries = [e for e in (result or {}).get("entries") or [] if e and e.get("url")]
     if not entries:
         print(json.dumps({"error": "no SoundCloud results"}))
@@ -103,7 +117,9 @@ def main():
         for cand in ranked[:MAX_RESOLVE_TRIES]:
             try:
                 info = ydl.extract_info(cand["url"], download=False)
+                mark("resolved a track")
             except Exception as exc:  # DRM-protected, geo-blocked, removed...
+                mark("track failed")
                 errors.append(str(exc)[:120])
                 continue
             url = info.get("url")
@@ -115,6 +131,7 @@ def main():
                 "url": url,
                 "webpage_url": info.get("webpage_url") or cand["url"],
                 "picks": picks,
+                "timings": TIMINGS,
             }
             if is_preview(info):
                 preview = preview or found
@@ -125,7 +142,7 @@ def main():
     if preview:
         print(json.dumps({**preview, "preview": True}))
         return 0
-    print(json.dumps({"error": "; ".join(errors) or "no playable SoundCloud stream", "picks": picks}))
+    print(json.dumps({"error": "; ".join(errors) or "no playable SoundCloud stream", "picks": picks, "timings": TIMINGS}))
     return 1
 
 
