@@ -82,9 +82,19 @@ export function youtubeArgs(clientArgs = [], attempt = 0) {
 // yt-dlp starts a node child to solve YouTube's JS challenge. Killing only yt-dlp leaves that
 // node process eating the tiny Render CPU, which made the SoundCloud fallback take 24s.
 // So YouTube lookups run in their own process group and the whole group is killed.
-function spawnYtDlpGroup(args) {
+function spawnYtDlpGroup(args, { lowPriority = false } = {}) {
+    // Low priority (nice 19): a slow YouTube JS-challenge solve must not starve the
+    // SoundCloud backup or the FFmpeg stream the caller is listening to.
+    if (lowPriority && process.platform === "linux") {
+        return spawn("nice", ["-n", "19", getYtDlpBinary(), ...args], { detached: true });
+    }
     return spawn(getYtDlpBinary(), args, { detached: true });
 }
+
+// Signed-in lookups that miss the call's deadline keep running in the background (one at a time)
+// so the result is cached for the next request and yt-dlp's solver cache gets warm.
+const YOUTUBE_BACKGROUND_MAX_MS = 180000;
+let backgroundYouTubeChild = null;
 
 function killProcessGroup(child) {
     try { process.kill(-child.pid, "SIGKILL"); } catch (_) {
@@ -272,13 +282,28 @@ function extractStreamUrl(searchQuery, clientArgs = ["--extractor-args", "youtub
             searchArg
         ];
 
-        const child = spawnYtDlpGroup(args);
+        const signedIn = Boolean(getYouTubeCookiePath());
+        const child = spawnYtDlpGroup(args, { lowPriority: signedIn });
         let stdout = "";
         let stderr = "";
+        let timedOut = false;
+        let hardKillTimer = null;
         // A blocked YouTube can hang on retries; give up so the SoundCloud fallback still has time
         const killTimer = setTimeout(() => {
-            killProcessGroup(child);
-            console.warn(`[Music] ⏱️ YouTube lookup killed after ${Math.round(youtubeLookupTimeoutMs() / 1000)}s. Last yt-dlp lines:\n${ytDlpTail(stderr)}`);
+            timedOut = true;
+            const secs = Math.round(youtubeLookupTimeoutMs() / 1000);
+            if (signedIn && !backgroundYouTubeChild) {
+                // Not blocked, just slow (JS challenge on a small CPU): let it finish in the background
+                backgroundYouTubeChild = child;
+                hardKillTimer = setTimeout(() => {
+                    killProcessGroup(child);
+                    console.warn(`[Music] ⏱️ Background YouTube lookup for "${searchQuery}" killed after ${Math.round(YOUTUBE_BACKGROUND_MAX_MS / 1000)}s. Last yt-dlp lines:\n${ytDlpTail(stderr)}`);
+                }, YOUTUBE_BACKGROUND_MAX_MS - youtubeLookupTimeoutMs());
+                console.warn(`[Music] ⏱️ YouTube lookup for "${searchQuery}" passed ${secs}s; using the backup for this call and letting YouTube finish in the background. Last yt-dlp lines:\n${ytDlpTail(stderr)}`);
+            } else {
+                killProcessGroup(child);
+                console.warn(`[Music] ⏱️ YouTube lookup killed after ${secs}s. Last yt-dlp lines:\n${ytDlpTail(stderr)}`);
+            }
             reject(new Error(YOUTUBE_TIMEOUT_MESSAGE));
         }, youtubeLookupTimeoutMs());
 
@@ -292,6 +317,8 @@ function extractStreamUrl(searchQuery, clientArgs = ["--extractor-args", "youtub
 
         child.on("close", (code) => {
             clearTimeout(killTimer);
+            if (hardKillTimer) clearTimeout(hardKillTimer);
+            if (backgroundYouTubeChild === child) backgroundYouTubeChild = null;
             const elapsed = ((Date.now() - start) / 1000).toFixed(1);
             if (code === 0 && stdout.trim()) {
                 const lines = stdout.trim().split(/\r?\n/).filter(Boolean);
@@ -299,10 +326,16 @@ function extractStreamUrl(searchQuery, clientArgs = ["--extractor-args", "youtub
                 const directUrl = lines.find(l => l.startsWith("http://") || l.startsWith("https://"));
 
                 if (directUrl) {
+                    if (timedOut) {
+                        // Finished after the call moved on: cache it so asking again plays from YouTube at once
+                        streamUrlCache.set(getTrackHash(searchQuery), { title, url: directUrl, timestamp: Date.now() });
+                        console.log(`[Music] ✅ Background YouTube lookup finished in ${elapsed}s: "${title}" (cached for the next request)`);
+                    }
                     resolve({ title, url: directUrl, elapsed });
                     return;
                 }
             }
+            if (timedOut && code === null) return; // killed on purpose, already logged
             const cleanErr = (stderr || "").split(/\r?\n/).filter(l => l.includes("ERROR:")).join(" ") || `Exit code ${code}`;
             console.warn(`[Music] 🔎 YouTube lookup failed after ${elapsed}s (exit ${code}). Last yt-dlp lines:\n${ytDlpTail(stderr)}`);
             reject(new Error(cleanErr.slice(0, 120)));
