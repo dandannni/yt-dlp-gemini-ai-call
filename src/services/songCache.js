@@ -20,6 +20,7 @@ import { GridFSBucket } from "mongodb";
 import { CONFIG } from "../config.js";
 import { getMongoDb, ensureTrackCachedOnDisk, invalidateGridFSCache } from "../db.js";
 import { recordFailure } from "./logger.js";
+import { ffmpegProxyArgs } from "./warp.js";
 
 const MIN_VALID_BYTES = 100 * 1024;
 const ENCODE_TIMEOUT_MS = 4 * 60 * 1000;
@@ -216,7 +217,8 @@ function encodeToPhoneMp3(source, outPath) {
                 "-rw_timeout", "15000000",
                 "-reconnect", "1",
                 "-reconnect_streamed", "1",
-                "-reconnect_delay_max", "5"
+                "-reconnect_delay_max", "5",
+                ...ffmpegProxyArgs(source)
             );
         }
         ffArgs.push(

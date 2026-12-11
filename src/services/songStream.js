@@ -23,6 +23,7 @@
  *     seeks and the MongoDB cache upload don't download the song again.
  */
 import { spawn } from "child_process";
+import { ffmpegProxyArgs } from "./warp.js";
 import fs from "fs";
 import path from "path";
 import crypto from "crypto";
@@ -143,6 +144,8 @@ export function startSongRender(sourceUrl, { hash = "", title = "", durationHint
         // Small probe: a 512 KB probe made SoundCloud's HLS wait ~3.6s before the first audio
         "-probesize", "131072",
         "-analyzeduration", "500000",
+        // YouTube audio URLs only work from the IP that looked them up, so they go through WARP too
+        ...ffmpegProxyArgs(sourceUrl),
         "-i", sourceUrl,
         "-vn", "-map", "0:a:0",
         "-c:a", "libmp3lame", "-b:a", "24k", "-ac", "1", "-ar", "16000",
@@ -401,6 +404,7 @@ function streamPieceLive(req, res, job, from, to) {
         "-hide_banner", "-loglevel", "error", "-nostdin",
         "-user_agent", CHROME_UA, "-rw_timeout", "10000000",
         "-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5",
+        ...ffmpegProxyArgs(job.sourceUrl),
         "-ss", String(from), "-i", job.sourceUrl
     ];
     if (to !== null) args.push("-t", String(Math.max(1, to - from)));

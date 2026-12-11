@@ -11,6 +11,7 @@ import { CONFIG, resolveSafeFilePath } from "./src/config.js";
 import { initDB, saveTrackToGridFS, ensureTrackCachedOnDisk } from "./src/db.js";
 import { warmupStaticPrompts } from "./src/services/tts.js";
 import { ensureYtDlpBinary, startYouTubeWarmup } from "./src/services/music.js";
+import { startWarp, getWarpStatus } from "./src/services/warp.js";
 import { attachMediaStreamServer } from "./src/services/liveCall.js";
 import { warmupWhatsNew, clearCallWelcome } from "./src/services/whatsNew.js";
 import { recordFailure, trackOutboundBytes, getFailureSummary, metrics } from "./src/services/logger.js";
@@ -129,6 +130,7 @@ app.get("/health", (req, res) => {
         version: "10.1.0",
         baseUrl: CONFIG.BASE_URL,
         renderExternalUrl: process.env.RENDER_EXTERNAL_URL || null,
+        youtubeWarp: (({ enabled, healthy, lastError }) => ({ enabled, healthy, lastError }))(getWarpStatus()),
         ...getFailureSummary(10)
     });
 });
@@ -347,6 +349,7 @@ async function startServer() {
         warmupWhatsNew().catch(() => {});
         startKeepAlive();
         ensureYtDlpBinary().catch((err) => console.warn("[Startup] yt-dlp binary check:", err.message));
+        startWarp().catch((err) => console.warn("[Startup] WARP:", err.message)); // YouTube via Cloudflare WARP (falls back to direct)
         startYouTubeWarmup(); // pre-solves YouTube's player challenge in the background (only with cookies)
         // NOTE: Startup podcast bulk-downloading removed to prevent Render 512MB OOM crashes and 5GB bandwidth exhaustion!
         // Podcasts now stream on-demand in 0.14s at 20kbps directly via FFmpeg HTTP Range / pipe!

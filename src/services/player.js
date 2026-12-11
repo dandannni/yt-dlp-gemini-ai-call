@@ -21,6 +21,7 @@ import {
 } from "../db.js";
 import { recordFailure, trackOutboundBytes } from "./logger.js";
 import { planSongPlayback, isPastSongEnd } from "./songStream.js";
+import { ffmpegProxyArgs, warpFetch } from "./warp.js";
 
 const VoiceResponse = twilio.twiml.VoiceResponse;
 // Random per-process fallback so tokens cannot be forged with a known string if TWILIO_AUTH_TOKEN is unset
@@ -133,7 +134,7 @@ async function renderAudioChunkToBuffer(streamSource, offset, volume, dur, callS
         let ffArgs = [];
         if (useNodePipe) {
             try {
-                const remoteRes = await fetch(streamSource, {
+                const remoteRes = await warpFetch(streamSource, {
                     headers: { "User-Agent": CHROME_UA, "Accept": "*/*" },
                     redirect: "follow",
                     signal: abortCtrl.signal
@@ -158,7 +159,8 @@ async function renderAudioChunkToBuffer(streamSource, offset, volume, dur, callS
                 "-user_agent", CHROME_UA,
                 "-rw_timeout", "10000000",
                 "-probesize", "524288",
-                "-analyzeduration", "2000000"
+                "-analyzeduration", "2000000",
+                ...ffmpegProxyArgs(streamSource)
             );
             if (offset > 0) ffArgs.push("-ss", String(offset));
             ffArgs.push("-i", streamSource);
@@ -506,7 +508,8 @@ export async function handleStreamAudio(req, res) {
             "-analyzeduration", "2000000",
             "-reconnect", "1",
             "-reconnect_streamed", "1",
-            "-reconnect_delay_max", "5"
+            "-reconnect_delay_max", "5",
+            ...ffmpegProxyArgs(streamSource)
         );
         if (offset > 0) ffmpegArgs.push("-ss", offset.toString());
         ffmpegArgs.push("-i", streamSource);

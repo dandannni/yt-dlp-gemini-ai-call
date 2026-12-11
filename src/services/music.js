@@ -8,6 +8,7 @@ import { findMatchingTrackInGridFS, listGridFSTracks, getUser } from "../db.js";
 import { recordFailure } from "./logger.js";
 import { findCachedSong, recordSongPlay, songCacheFilename, enforceDiskLimit } from "./songCache.js";
 import { startSongRender } from "./songStream.js";
+import { getWarpProxyUrl, ytDlpProxyArgs } from "./warp.js";
 
 export const musicQueue = new Map();
 
@@ -77,12 +78,38 @@ export function getYouTubeCookiePath() {
 // (21s + 14s on the free plan's CPU). tv_downgraded alone gives the audio formats, so one solve.
 const YT_SIGNED_IN_CLIENT = process.env.YOUTUBE_PLAYER_CLIENT || "tv_downgraded";
 
+// Through Cloudflare WARP (see warp.js) YouTube doesn't ask for sign-in, so no cookies are needed
+// (the old ones got flagged). The first attempt uses the visionOS client: it needs no JS-challenge
+// solve and no PO token, so a lookup takes seconds instead of 20+. The retry uses yt-dlp's own
+// default clients. Set WARP_WITH_COOKIES=on to keep sending the cookies through WARP too.
+const YT_WARP_FAST_CLIENT = process.env.YOUTUBE_WARP_CLIENT || "visionos";
+
+/** True when YouTube lookups send the cookie file. */
+export function youtubeUsesCookies() {
+    if (!getYouTubeCookiePath()) return false;
+    return !getWarpProxyUrl() || String(process.env.WARP_WITH_COOKIES || "").toLowerCase() === "on";
+}
+
 export function youtubeArgs(clientArgs = [], attempt = 0) {
-    const cookiePath = getYouTubeCookiePath();
-    if (!cookiePath) return clientArgs;
-    return attempt === 0
-        ? ["--cookies", cookiePath, "--extractor-args", `youtube:player_client=${YT_SIGNED_IN_CLIENT}`]
-        : ["--cookies", cookiePath, "--extractor-args", "youtube:player_client=tv,mweb"];
+    const proxyArgs = ytDlpProxyArgs();
+    if (youtubeUsesCookies()) {
+        const cookiePath = getYouTubeCookiePath();
+        return attempt === 0
+            ? [...proxyArgs, "--cookies", cookiePath, "--extractor-args", `youtube:player_client=${YT_SIGNED_IN_CLIENT}`]
+            : [...proxyArgs, "--cookies", cookiePath, "--extractor-args", "youtube:player_client=tv,mweb"];
+    }
+    if (proxyArgs.length) {
+        return attempt === 0
+            ? [...proxyArgs, "--extractor-args", `youtube:player_client=${YT_WARP_FAST_CLIENT}`]
+            : proxyArgs; // yt-dlp's default clients
+    }
+    return clientArgs;
+}
+
+/** Short label for the logs: how YouTube is being reached. */
+function youtubeModeLabel() {
+    const warp = getWarpProxyUrl() ? "via WARP" : "direct";
+    return youtubeUsesCookies() ? `signed in with cookies, ${warp}` : getWarpProxyUrl() ? `${YT_WARP_FAST_CLIENT} client, via WARP` : "iOS/Android client, direct";
 }
 
 // yt-dlp starts a node child to solve YouTube's JS challenge. Killing only yt-dlp leaves that
@@ -117,8 +144,7 @@ let ytWarmupRunning = false;
 
 function runYouTubeWarmupOnce(label) {
     return new Promise((resolve) => {
-        const cookiePath = getYouTubeCookiePath();
-        if (!cookiePath) return resolve(null);
+        if (!youtubeUsesCookies()) return resolve(null);
         const start = Date.now();
         const warmArgs = [
             "--no-playlist", "--force-ipv4", "--socket-timeout", "15", "--verbose",
@@ -155,7 +181,7 @@ function runYouTubeWarmupOnce(label) {
 }
 
 async function runYouTubeWarmup() {
-    if (ytWarmupRunning || !getYouTubeCookiePath()) return;
+    if (ytWarmupRunning || !youtubeUsesCookies()) return;
     ytWarmupRunning = true;
     try {
         await runYouTubeWarmupOnce("cold");
@@ -362,7 +388,7 @@ function extractStreamUrl(searchQuery, clientArgs = ["--extractor-args", "youtub
             searchArg
         ];
 
-        const signedIn = Boolean(getYouTubeCookiePath());
+        const signedIn = youtubeUsesCookies();
         const child = spawnYtDlpGroup(args, { lowPriority: signedIn });
         let stdout = "";
         let stderr = "";
@@ -552,11 +578,13 @@ function extractSoundCloudFast(searchQuery) {
 }
 
 /**
- * Finds a SoundCloud stream for a song: the fast one-result pick first, and the original
- * resolve-all-6 search if that fails (e.g. yt-dlp's Python API changed).
+ * Finds a SoundCloud stream for a song with the original resolve-all-6 search. The fast
+ * one-result pick (sc_fast.py) is tried first only when SC_FAST_PICK=on.
  */
 export async function extractSoundCloudStream(searchQuery) {
-    if (HAS_SC_FAST && process.env.SC_FAST_PICK !== "off") {
+    // Off unless SC_FAST_PICK=on: on Render it timed out or found nothing on every real call so far
+    // (while the full search below did find tracks), which only added time before the fallback.
+    if (HAS_SC_FAST && process.env.SC_FAST_PICK === "on") {
         try {
             return await extractSoundCloudFast(searchQuery);
         } catch (err) {
@@ -976,8 +1004,11 @@ const YOUTUBE_RETRY_AFTER_MS = 10 * 60 * 1000;
 const YOUTUBE_LOOKUP_TIMEOUT_MS = 10000;
 // Signed-in (cookie) lookups must solve YouTube's JS challenge, which is slow on a small CPU
 const YOUTUBE_COOKIE_LOOKUP_TIMEOUT_MS = 25000;
+// Through WARP: the fast client normally answers in a few seconds; the default-client retry needs a JS solve
+const YOUTUBE_WARP_LOOKUP_TIMEOUT_MS = 15000;
 function youtubeLookupTimeoutMs() {
-    return getYouTubeCookiePath() ? YOUTUBE_COOKIE_LOOKUP_TIMEOUT_MS : YOUTUBE_LOOKUP_TIMEOUT_MS;
+    return youtubeUsesCookies() ? YOUTUBE_COOKIE_LOOKUP_TIMEOUT_MS
+        : getWarpProxyUrl() ? YOUTUBE_WARP_LOOKUP_TIMEOUT_MS : YOUTUBE_LOOKUP_TIMEOUT_MS;
 }
 const YOUTUBE_TIMEOUT_MESSAGE = "YouTube lookup timed out";
 let youtubeDownUntil = 0;
@@ -1125,10 +1156,10 @@ export async function searchAndDownloadMusic(callSid, query, options = {}) {
 
     const tryYouTubeTiers = async () => {
         try {
-            console.log(`[Music] 🔄 [Call: ${callSid}] Trying YouTube (${getYouTubeCookiePath() ? "signed in with cookies" : "iOS/Android client"}) for "${cleanQuery}"...`);
+            console.log(`[Music] 🔄 [Call: ${callSid}] Trying YouTube (${youtubeModeLabel()}) for "${cleanQuery}"...`);
             resolved = await extractStreamUrl(cleanQuery, ["--extractor-args", "youtube:player_client=ios,android,tv"]);
         } catch (e2) {
-            console.warn(`[Music] ⚠️ YouTube (${getYouTubeCookiePath() ? "signed in" : "iOS/Android"}) failed: ${e2.message}`);
+            console.warn(`[Music] ⚠️ YouTube (${youtubeModeLabel()}) failed: ${e2.message}`);
             // A hanging YouTube will hang again; leave the time for the other source
             if (e2.message === YOUTUBE_TIMEOUT_MESSAGE) return false;
         }
@@ -1149,7 +1180,7 @@ export async function searchAndDownloadMusic(callSid, query, options = {}) {
     } else if (source === "youtube") {
         // Signed-in YouTube can take up to 25s, so SoundCloud is fetched at the same time as a
         // backup: the caller never waits for YouTube to fail and then for SoundCloud on top.
-        const soundCloudBackup = getYouTubeCookiePath()
+        const soundCloudBackup = (youtubeUsesCookies() || getWarpProxyUrl())
             ? extractSoundCloudStream(cleanQuery).catch(() => null)
             : null;
         await tryYouTube();
