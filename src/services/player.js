@@ -20,6 +20,7 @@ import {
     clearLastSong
 } from "../db.js";
 import { recordFailure, trackOutboundBytes } from "./logger.js";
+import { planSongPlayback } from "./songStream.js";
 
 const VoiceResponse = twilio.twiml.VoiceResponse;
 // Random per-process fallback so tokens cannot be forged with a known string if TWILIO_AUTH_TOKEN is unset
@@ -642,6 +643,28 @@ export async function handlePlayerPlay(req, res) {
         }
     }
 
+    // Songs: play in back-to-back pieces from the background conversion so audio starts at once
+    // (Twilio waits for a whole <Play> response before playing). null = keep the old path above.
+    let playUrls = [playUrl];
+    if (session.type === "music") {
+        try {
+            const plan = await planSongPlayback({
+                fileUrl: session.fileUrl,
+                offset,
+                volume: vol,
+                callSid: req.body.CallSid,
+                token,
+                baseUrl: CONFIG.BASE_URL
+            });
+            if (plan) {
+                playUrls = plan.urls;
+                console.log(`[Player] 🧩 [Call: ${req.body.CallSid}] Song plays in ${plan.urls.length} piece(s) (${plan.mode})`);
+            }
+        } catch (err) {
+            console.warn(`[Player] ⚠️ Piece plan failed, using the old stream path: ${err.message}`);
+        }
+    }
+
     // Remember the song (and album/playlist) so a dropped call can resume it
     if (session.type === "music") {
         rememberSong(req.body.From, session, offset);
@@ -668,7 +691,7 @@ export async function handlePlayerPlay(req, res) {
         method: "POST",
         timeout: 0
     });
-    g.play(playUrl);
+    for (const url of playUrls) g.play(url);
 
     const pl = session.playlist;
     const playlistContinues = session.type === "music" && pl?.tracks?.length > 0
