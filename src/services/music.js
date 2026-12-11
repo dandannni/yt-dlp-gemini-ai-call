@@ -374,12 +374,19 @@ function getTrackHash(query) {
  * Tier 1 & 2: Extract direct streaming URL from YouTube without downloading whole file
  * Uses iOS and Android player clients to bypass datacenter IP bot verification
  */
+const YT_SEARCH_CANDIDATES = 3;
+const YT_SEARCH_FALLBACK_ARGS = ["--ignore-errors", "--max-downloads", "1"];
+
 function extractStreamUrl(searchQuery, clientArgs = ["--extractor-args", "youtube:player_client=ios,android,tv"]) {
     return new Promise((resolve, reject) => {
         const start = Date.now();
-        const searchArg = `ytsearch1:${searchQuery}`;
+        // Top 3 results, stopping at the first one that works: YouTube sometimes blocks one video
+        // ("Sign in to confirm you're not a bot") while others play fine. With --max-downloads 1 the
+        // later results are only looked at if the earlier ones fail, so a normal lookup costs the same.
+        const searchArg = `ytsearch${YT_SEARCH_CANDIDATES}:${searchQuery}`;
 
         const args = [
+            ...YT_SEARCH_FALLBACK_ARGS,
             "--no-playlist",
             "--no-check-certificates",
             "--force-ipv4",
@@ -430,10 +437,13 @@ function extractStreamUrl(searchQuery, clientArgs = ["--extractor-args", "youtub
             if (hardKillTimer) clearTimeout(hardKillTimer);
             if (backgroundYouTubeChild === child) backgroundYouTubeChild = null;
             const elapsed = ((Date.now() - start) / 1000).toFixed(1);
-            if (code === 0 && stdout.trim()) {
-                const lines = stdout.trim().split(/\r?\n/).filter(Boolean);
-                const title = lines[0] || searchQuery;
-                const directUrl = lines.find(l => l.startsWith("http://") || l.startsWith("https://"));
+            // Exit 101 = stopped after the first working result (--max-downloads 1); 1 = a result failed
+            if (stdout.trim()) {
+                const { title: foundTitle, url: directUrl } = parseTitleAndUrl(stdout);
+                const title = foundTitle || searchQuery;
+                if (directUrl && code !== 0 && code !== 101) {
+                    console.log(`[Music] 🔁 YouTube blocked an earlier result; using "${title}" (exit ${code})`);
+                }
 
                 if (directUrl) {
                     if (timedOut) {
@@ -453,6 +463,16 @@ function extractStreamUrl(searchQuery, clientArgs = ["--extractor-args", "youtub
 
         child.on("error", (err) => reject(err));
     });
+}
+
+/** First "title, url" pair printed by yt-dlp (--print title then -g), skipping results that failed. */
+export function parseTitleAndUrl(stdout) {
+    const lines = String(stdout || "").trim().split(/\r?\n/).filter(Boolean);
+    const i = lines.findIndex(l => l.startsWith("http://") || l.startsWith("https://"));
+    if (i < 0) return { title: null, url: null };
+    const prev = i > 0 ? lines[i - 1] : null;
+    const title = prev && !/^https?:\/\//.test(prev) ? prev : null;
+    return { title, url: lines[i] };
 }
 
 /**
@@ -475,7 +495,8 @@ function downloadAudioToDisk(searchQuery, trackHash) {
             "--no-simulate",
             "--print", "title",
             "-o", outputTemplate,
-            `ytsearch1:${searchQuery}`
+            ...YT_SEARCH_FALLBACK_ARGS,
+            `ytsearch${YT_SEARCH_CANDIDATES}:${searchQuery}`
         ];
 
         const child = spawn(getYtDlpBinary(), args);
@@ -492,9 +513,9 @@ function downloadAudioToDisk(searchQuery, trackHash) {
 
         child.on("close", (code) => {
             const elapsed = ((Date.now() - start) / 1000).toFixed(1);
-            if (code === 0 && fs.existsSync(finalMp3Path)) {
+            if ((code === 0 || code === 101 || code === 1) && fs.existsSync(finalMp3Path)) {
                 const lines = stdout.trim().split(/\r?\n/).filter(Boolean);
-                const title = lines[0] || searchQuery;
+                const title = lines[lines.length - 1] || searchQuery;
                 const localUrl = `${CONFIG.BASE_URL}/audio/track_${trackHash}.mp3`;
                 resolve({ title, url: localUrl, elapsed, isLocal: true });
                 return;
