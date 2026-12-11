@@ -552,11 +552,13 @@ function extractSoundCloudFast(searchQuery) {
 }
 
 /**
- * Finds a SoundCloud stream for a song: the fast one-result pick first, and the original
- * resolve-all-6 search if that fails (e.g. yt-dlp's Python API changed).
+ * Finds a SoundCloud stream for a song with the original resolve-all-6 search. The fast
+ * one-result pick (sc_fast.py) is tried first only when SC_FAST_PICK=on.
  */
 export async function extractSoundCloudStream(searchQuery) {
-    if (HAS_SC_FAST && process.env.SC_FAST_PICK !== "off") {
+    // Off unless SC_FAST_PICK=on: on Render it timed out or found nothing on every real call so far
+    // (while the full search below did find tracks), which only added time before the fallback.
+    if (HAS_SC_FAST && process.env.SC_FAST_PICK === "on") {
         try {
             return await extractSoundCloudFast(searchQuery);
         } catch (err) {
