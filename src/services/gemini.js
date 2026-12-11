@@ -137,7 +137,8 @@ const ROUTER_PROMPT = `You are a smart voice routing engine for a phone assistan
 9. 'notes': Asking to save, add, read, or check a voice note / reminder (set query to the note text to save, or "read" if listing notes).
 10. 'settings': Asking to open settings or change language/voice/speed/model (e.g. "switch to Hebrew", "open settings", "use Jenny", "faster").
 11. 'chat': Any general question, conversation, or info request.
-CRITICAL: Extract query in the EXACT language spoken for music/chat/notes/transit (do not translate).`;
+CRITICAL: Extract query in the EXACT language spoken for music/chat/notes/transit (do not translate).
+For music, write the query the way people type it into YouTube search: "<song name> <artist>", with no Hebrew vowel marks (niqqud), and no filler words like "by" / "על ידי" / "של".`;
 
 const ROUTER_TOOL = {
     functionDeclarations: [{

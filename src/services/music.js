@@ -351,14 +351,18 @@ function getPinnedYtDlpVersion() {
 
 export function normalizeMusicQuery(raw) {
     if (!raw) return "";
-    let q = raw.trim();
+    // Hebrew vowel points (niqqud) and cantillation marks: YouTube's search finds nothing for
+    // pointed text ("שוֹלוֹם" instead of "שולום"), so they are removed before searching.
+    let q = raw.normalize("NFC").replace(/[\u0591-\u05BD\u05BF\u05C1\u05C2\u05C4\u05C5\u05C7]/g, "").trim();
+    // "<song> על ידי <artist>" ("by"): people search "<song> <artist>"
+    q = q.replace(/\s+על ידי\s+/g, " ");
     // Strip common English voice prefixes
     q = q.replace(/^(can you |please )?(play|stream|listen to|hear|find|search for)\s+(the song\s+|the track\s+|song\s+)?/i, "");
     // Strip common Hebrew voice prefixes
     q = q.replace(/^(אפשר לשמוע את|תשמיע לי את|תשמיע את|נגן את|שים לי את|שים את|אני רוצה לשמוע את|שיר של|שיר)\s+/i, "");
     // Strip trailing punctuation
     q = q.replace(/[.,!?;:]+$/, "");
-    return q.trim() || raw.trim();
+    return q.replace(/\s{2,}/g, " ").trim() || raw.trim();
 }
 
 function getTrackHash(query) {
