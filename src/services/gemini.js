@@ -439,6 +439,12 @@ async function runWithKeyAndModelFallback({
     const recordedErrors = [];
     const triedModels = [];
     let discoveryTriggered = false;
+    // Calls that timed out keep running: if one answers later (a model took 6s instead of 5),
+    // its answer is used as soon as it arrives instead of being thrown away.
+    const lateAttempts = [];
+    const firstLateAnswer = () => lateAttempts.length
+        ? Promise.any(lateAttempts).catch(() => new Promise(() => {}))
+        : new Promise(() => {});
 
     const runDiscoveryOnce = async () => {
         if (discoveryTriggered) return;
@@ -458,17 +464,34 @@ async function runWithKeyAndModelFallback({
             const genAI = sdkFactory(keys[keyIdx]);
             const callTimeout = Math.max(3000, Math.min(timeoutMs, phaseDeadline - Date.now()));
 
+            const attempt = Promise.resolve().then(() => attemptFn({ genAI, modelName, keyIdx, useSearch }));
+            attempt.catch(() => {});
+            let timer;
             try {
-                const value = await Promise.race([
-                    attemptFn({ genAI, modelName, keyIdx, useSearch }),
-                    new Promise((_, reject) => setTimeout(() => reject(new Error(`Gemini request timeout (${Math.round(callTimeout / 1000)}s)`)), callTimeout))
+                const winner = await Promise.race([
+                    attempt.then(value => ({ value })),
+                    firstLateAnswer().then(hit => ({ lateHit: hit })),
+                    new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`Gemini request timeout (${Math.round(callTimeout / 1000)}s)`)), callTimeout); })
                 ]);
+                clearTimeout(timer);
+                if (winner.lateHit) {
+                    console.log(`[Gemini] ⏰ ${tag}: using the late answer from Key #${winner.lateHit.keyIdx + 1} (${winner.lateHit.modelName})`);
+                    return winner.lateHit;
+                }
+                const value = winner.value;
                 if (value !== null && value !== undefined && value !== "") {
                     return { ok: true, value, modelName, keyIdx, useSearch };
                 }
                 recordedErrors.push({ type: "empty", summary: `Empty response (${modelName})` });
             } catch (err) {
+                clearTimeout(timer);
                 const info = classifyGeminiError(err, useSearch);
+                if (info.isTimeout) {
+                    lateAttempts.push(attempt.then((value) => {
+                        if (value === null || value === undefined || value === "") throw new Error("empty");
+                        return { ok: true, value, modelName, keyIdx, useSearch, late: true };
+                    }));
+                }
 
                 if (info.is404) {
                     markKeyModelDead(keyIdx, modelName);
@@ -547,6 +570,16 @@ async function runWithKeyAndModelFallback({
         // Before exhausting static models, query /v1beta/models once to discover extra live models
         if (mIdx === candidateModels.length - 1 && Date.now() < deadline) {
             await runDiscoveryOnce();
+        }
+    }
+
+    // Nothing else left to try: wait out the budget for a call that is still running
+    const remaining = deadline - Date.now();
+    if (lateAttempts.length && remaining > 0) {
+        const lateHit = await Promise.race([firstLateAnswer(), new Promise(r => setTimeout(() => r(null), remaining))]);
+        if (lateHit) {
+            console.log(`[Gemini] ⏰ ${tag}: using the late answer from Key #${lateHit.keyIdx + 1} (${lateHit.modelName})`);
+            return lateHit;
         }
     }
 

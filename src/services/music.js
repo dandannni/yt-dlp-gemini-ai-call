@@ -1179,6 +1179,7 @@ export async function searchAndDownloadMusic(callSid, query, options = {}) {
         else youtubeDownUntil = Date.now() + YOUTUBE_RETRY_AFTER_MS;
     };
 
+    let soundCloudBackup = null;
     const tryYouTubeTiers = async () => {
         try {
             console.log(`[Music] 🔄 [Call: ${callSid}] Trying YouTube (${youtubeModeLabel()}) for "${cleanQuery}"...`);
@@ -1187,6 +1188,16 @@ export async function searchAndDownloadMusic(callSid, query, options = {}) {
             console.warn(`[Music] ⚠️ YouTube (${youtubeModeLabel()}) failed: ${e2.message}`);
             // A hanging YouTube will hang again; leave the time for the other source
             if (e2.message === YOUTUBE_TIMEOUT_MESSAGE) return false;
+            // Blocked ("not a bot"): a second YouTube try is blocked too and costs ~12s more.
+            // Use the SoundCloud backup that has been searching in parallel, if it found the song.
+            if (soundCloudBackup && /not a bot/i.test(e2.message)) {
+                const backup = await soundCloudBackup;
+                if (backup) {
+                    resolved = backup;
+                    console.log(`[Music] 🔁 [Call: ${callSid}] YouTube blocked; using SoundCloud backup for "${cleanQuery}" right away`);
+                    return false;
+                }
+            }
         }
         if (resolved) return true;
         try {
@@ -1205,7 +1216,7 @@ export async function searchAndDownloadMusic(callSid, query, options = {}) {
     } else if (source === "youtube") {
         // Signed-in YouTube can take up to 25s, so SoundCloud is fetched at the same time as a
         // backup: the caller never waits for YouTube to fail and then for SoundCloud on top.
-        const soundCloudBackup = (youtubeUsesCookies() || getWarpProxyUrl())
+        soundCloudBackup = (youtubeUsesCookies() || getWarpProxyUrl())
             ? extractSoundCloudStream(cleanQuery).catch(() => null)
             : null;
         await tryYouTube();
