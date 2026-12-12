@@ -104,7 +104,7 @@ export function scoreSongCandidate(query, candidate = {}) {
     }
     if (SONG_FILTER_RULES.bonusWords.some(b => hasTerm(title, b) && !hasTerm(q, b))) score += P.bonus;
 
-    if (String(candidate.url || "").includes("/preview/")) score += P.preview;
+    if (isSoundCloudPreviewUrl(candidate.url)) score += P.preview;
 
     const d = Number(candidate.duration) || 0;
     if (d) {
@@ -119,6 +119,25 @@ export function scoreSongCandidate(query, candidate = {}) {
     if (plays > 0) score += Math.min(P.playsMax, Math.round(Math.log10(plays + 1) * P.playsPerTenfold));
 
     return score;
+}
+
+/**
+ * True for SoundCloud's 30-second preview streams (Go+ / DRM tracks, or tracks a region can't play):
+ * a "preview" host or path, or SoundCloud's /playlist/0/30/ cut. These are never played as songs.
+ */
+export function isSoundCloudPreviewUrl(url) {
+    const u = String(url || "");
+    return /^https?:\/\/[^/?#]*preview[^/?#]*\//i.test(u) || /\/preview\//i.test(u) || /\/(?:preview|playlist)\/0\/30\//.test(u);
+}
+
+/**
+ * True when a finished stream is far shorter than the track it came from: a 30-second preview
+ * that slipped through. `fullSeconds` is the track length SoundCloud reported.
+ */
+export function looksLikePreviewAudio(audioSeconds, fullSeconds) {
+    const a = Number(audioSeconds) || 0;
+    const full = Number(fullSeconds) || 0;
+    return a > 0 && a <= 32 && full >= 45;
 }
 
 /** Sorts candidates best first (ties keep search order) and adds .score to each. */

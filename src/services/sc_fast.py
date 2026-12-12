@@ -2,10 +2,10 @@
 
 `yt-dlp -g scsearch6:<query>` resolves the stream of all 6 results (one track lookup plus up to
 6 format lookups each, about 40 API calls) before the server can rank them. This script asks
-SoundCloud for the 6 results once, ranks them by title, uploader, length and plays with the
-same rules as scoreSongCandidate() in songFilter.js, and resolves only the winner (falling back to the next
-one if the winner is DRM-protected or only a 30s preview). It runs in one Python process, so
-yt-dlp's slow start-up on the small server is paid once.
+SoundCloud for the 6 results once, ranks them by title, uploader, length and plays with the same
+rules as scoreSongCandidate() in songFilter.js, and resolves only the winner (falling back to the
+next one if the winner is DRM-protected or only a 30s preview: previews are never returned). It
+runs in one Python process, so yt-dlp's slow start-up on the small server is paid once.
 
 Usage: python3 src/services/sc_fast.py "<query>" [count] [query to rank by]
 Ranking rules: song_filter_rules.json (shared with songFilter.js).
@@ -103,7 +103,7 @@ def score(query, title, duration, url="", uploader="", plays=0):
     if any(has_term(t, b) and not has_term(q, b) for b in RULES["bonusWords"]):
         s += P["bonus"]
 
-    if "/preview/" in str(url or ""):
+    if is_preview({"url": url}):
         s += P["preview"]
 
     d = float(duration or 0)
@@ -126,9 +126,13 @@ def score(query, title, duration, url="", uploader="", plays=0):
 
 
 def is_preview(info):
+    """Same as isSoundCloudPreviewUrl() in songFilter.js, plus yt-dlp's preview format ids."""
     url = str(info.get("url") or "")
     fmt = str(info.get("format_id") or "")
-    return "preview" in fmt or "/preview/" in url or re.search(r"/(?:preview|playlist)/0/30/", url) is not None
+    return ("preview" in fmt
+            or re.match(r"https?://[^/?#]*preview[^/?#]*/", url, re.I) is not None
+            or re.search(r"/preview/", url, re.I) is not None
+            or re.search(r"/(?:preview|playlist)/0/30/", url) is not None)
 
 
 def main():
@@ -196,14 +200,15 @@ def main():
                 "timings": TIMINGS,
             }
             if is_preview(info):
-                preview = preview or found
+                preview = True
+                mark("skipped a 30s preview")
                 continue
             print(json.dumps(found))
             return 0
 
+    # A 30-second preview is never played as the song
     if preview:
-        print(json.dumps({**preview, "preview": True}))
-        return 0
+        errors.append("only 30s previews found")
     print(json.dumps({"error": "; ".join(errors) or "no playable SoundCloud stream", "picks": picks, "timings": TIMINGS}))
     return 1
 

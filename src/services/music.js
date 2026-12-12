@@ -9,7 +9,7 @@ import { recordFailure } from "./logger.js";
 import { findCachedSong, recordSongPlay, songCacheFilename, enforceDiskLimit } from "./songCache.js";
 import { startSongRender } from "./songStream.js";
 import { getWarpProxyUrl, ytDlpProxyArgs } from "./warp.js";
-import { rankSongCandidates, scoreSongCandidate } from "./songFilter.js";
+import { rankSongCandidates, scoreSongCandidate, isSoundCloudPreviewUrl, looksLikePreviewAudio } from "./songFilter.js";
 
 export const musicQueue = new Map();
 
@@ -575,7 +575,7 @@ function extractSoundCloudFast(searchQuery, scoreQuery = searchQuery) {
             if (obj?.picks?.length) {
                 console.log(`[Music] 🎚️ SoundCloud picks for "${searchQuery}" (fast, ${elapsed}s): ${obj.picks.map(p => `${p[0]}:${p[1]}`).join(" | ")}${obj.timings ? ` [${obj.timings.join(", ")}]` : ""}`);
             }
-            if (code === 0 && obj?.url && /^https?:\/\//.test(obj.url)) {
+            if (code === 0 && obj?.url && /^https?:\/\//.test(obj.url) && !obj.preview && !isSoundCloudPreviewUrl(obj.url)) {
                 return done(null, { title: obj.title || searchQuery, url: obj.url, duration: Number(obj.duration) || 0, elapsed });
             }
             done(new Error(obj?.error || stderr.trim().split(/\r?\n/).pop() || `sc_fast exit ${code}`));
@@ -643,7 +643,10 @@ function extractSoundCloudStreamAll(searchQuery, scoreQuery = searchQuery) {
             }
 
             // Pick the original song, not a DJ remix, cover or 30s preview
-            const ranked = rankSongCandidates(scoreQuery, candidates);
+            // 30-second previews are never played: drop them before ranking
+            const previews = candidates.filter(c => isSoundCloudPreviewUrl(c.url)).length;
+            if (previews) console.log(`[Music] ✂️ Dropped ${previews} SoundCloud 30s preview(s) for "${searchQuery}"`);
+            const ranked = rankSongCandidates(scoreQuery, candidates.filter(c => !isSoundCloudPreviewUrl(c.url)));
             const chosen = ranked[0];
             if (ranked.length > 1) {
                 console.log(`[Music] 🎚️ SoundCloud picks for "${searchQuery}": ${ranked.slice(0, 4).map(c => `${c.score}:${c.title.slice(0, 40)}${c.uploader ? ` (${c.uploader.slice(0, 20)})` : ""}`).join(" | ")}`);
@@ -860,7 +863,7 @@ function runSingleSoundCloudExtract(target) {
                             abr: obj.abr ? Math.round(Number(obj.abr)) : null,
                             protocol,
                             isHls,
-                            isPreview: streamUrl.includes("/preview/"),
+                            isPreview: isSoundCloudPreviewUrl(streamUrl) || String(obj.format_id || "").includes("preview"),
                             webpageUrl: obj.webpage_url || target,
                             streamUrl,
                             source: "soundcloud"
@@ -911,10 +914,9 @@ export async function resolveSoundCloudAudio(trackUrlOrQuery, fallbackTitle = ""
         try {
             const direct = await runSingleSoundCloudExtract(raw);
             if (!direct.isPreview) return direct;
-            // If exact URL was only a 30s preview, keep it as last resort and look for a full non-DRM version!
-            firstErr = new Error("30s preview only");
-            const alt = await findPlayableFallback(searchTitle, direct);
-            return alt;
+            // Only a 30s preview: never play it, look for a full version instead
+            firstErr = new Error("SoundCloud only offers a 30s preview of this track");
+            return await findPlayableFallback(searchTitle, null, firstErr);
         } catch (err) {
             firstErr = err;
             console.warn(`[Music/Web] ⚠️ Direct SoundCloud extract failed (${err.message}). Trying DRM-free fallbacks for "${searchTitle}"...`);
@@ -948,7 +950,7 @@ async function findPlayableFallback(searchTitle, previewCandidate = null, firstE
         // 2. Non-DRM SoundCloud alternate upload (skips DRM tracks via --ignore-errors)
         try {
             const scAlt = await extractSoundCloudStream(searchTitle);
-            if (scAlt && scAlt.url && !scAlt.url.includes("/preview/")) {
+            if (scAlt && scAlt.url && !isSoundCloudPreviewUrl(scAlt.url)) {
                 const isHls = scAlt.url.includes(".m3u8");
                 return {
                     title: scAlt.title || searchTitle,
@@ -996,13 +998,7 @@ async function findPlayableFallback(searchTitle, previewCandidate = null, firstE
         }
     }
 
-    if (previewCandidate) {
-        return {
-            ...previewCandidate,
-            fallbackNotice: "Only 30s SoundCloud preview was available"
-        };
-    }
-
+    // A 30s preview is never returned as a song (previewCandidate is ignored on purpose)
     throw firstErr || new Error("No playable non-DRM stream found");
 }
 
@@ -1066,6 +1062,14 @@ function startSongConversion(trackHash, cleanQuery, title, url, durationHint = 0
         cachePath,
         maxCacheSeconds: CONFIG.SONG_CACHE.MAX_SECONDS,
         onEnd: (j) => {
+            const audioSecs = j.ok ? (j.flushed - (j.dataStart || 0)) / 3000 : 0;
+            if (looksLikePreviewAudio(audioSecs, durationHint)) {
+                // A 30s preview slipped through: don't remember it, so the next request searches again
+                console.warn(`[Music] ✂️ "${title}" converted to only ${Math.round(audioSecs)}s of a ${Math.round(durationHint)}s track (a preview); not caching it`);
+                recordFailure("MUSIC_PREVIEW", "Song stream was a 30s preview", { detail: title });
+                streamUrlCache.delete(trackHash);
+                return;
+            }
             if (j.cached) enforceDiskLimit();
             recordSongPlay(trackHash, { query: cleanQuery, title, source: j.ok && j.cached ? j.path : url });
         }
@@ -1143,7 +1147,7 @@ export async function searchAndDownloadMusic(callSid, query, options = {}) {
 
     // 2. Check in-memory URL stream cache
     const cached = streamUrlCache.get(trackHash);
-    if (cached && (Date.now() - cached.timestamp < CACHE_TTL_MS)) {
+    if (cached && (Date.now() - cached.timestamp < CACHE_TTL_MS) && !isSoundCloudPreviewUrl(cached.url)) {
         console.log(`[Music] ⚡ [Call: ${callSid}] Instant stream cache HIT: "${cached.title}"`);
         musicQueue.set(callSid, {
             status: "done",
@@ -1248,6 +1252,12 @@ export async function searchAndDownloadMusic(callSid, query, options = {}) {
         } catch (e4) {
             console.error(`[Music] ❌ Tier 4 failed: ${e4.message}`);
         }
+    }
+
+    // Never hand a 30-second preview to the caller
+    if (resolved?.url && isSoundCloudPreviewUrl(resolved.url)) {
+        console.warn(`[Music] ✂️ [Call: ${callSid}] Rejected a 30s preview for "${cleanQuery}"`);
+        resolved = null;
     }
 
     // Result handling

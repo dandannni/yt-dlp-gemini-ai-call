@@ -172,3 +172,28 @@ print(json.dumps([m.score(r["query"], r["title"], r.get("duration", 0), r.get("u
     const jsScores = rows.map(r => scoreSongCandidate(r.query, r));
     assert.deepEqual(pyScores, jsScores);
 });
+
+test("30-second previews are recognized and never treated as a full song", async () => {
+    const { isSoundCloudPreviewUrl, looksLikePreviewAudio } = await import("../src/services/songFilter.js");
+    for (const u of [
+        "https://cf-preview-media.sndcdn.com/preview/0/30/abc.128.mp3?Policy=x",
+        "https://cf-hls-media.sndcdn.com/playlist/0/30/abc.128.mp3/playlist.m3u8",
+        "https://cf-preview-hls-media.sndcdn.com/playlist/abc/playlist.m3u8"
+    ]) assert.equal(isSoundCloudPreviewUrl(u), true, u);
+    for (const u of [
+        "https://cf-hls-media.sndcdn.com/playlist/AbCd.128.mp3/playlist.m3u8?Policy=x",
+        "https://cf-media.sndcdn.com/AbCd.128.mp3",
+        "https://rr1---sn.googlevideo.com/videoplayback?dur=200"
+    ]) assert.equal(isSoundCloudPreviewUrl(u), false, u);
+    assert.equal(looksLikePreviewAudio(30, 215), true);
+    assert.equal(looksLikePreviewAudio(29.9, 0), false); // unknown length: can't tell
+    assert.equal(looksLikePreviewAudio(30, 31), false);  // a genuinely short track
+    assert.equal(looksLikePreviewAudio(200, 215), false);
+});
+
+test("the full-length upload wins even when only its preview has more plays", () => {
+    assert.equal(rankSongCandidates("hallelujah", [
+        { title: "Hallelujah", uploader: "Leonard Cohen", duration: 280, plays: 9000000, url: "https://cf-preview-media.sndcdn.com/preview/0/30/x.mp3" },
+        { title: "Hallelujah", uploader: "Leonard Cohen Archive", duration: 280, plays: 3000, url: "https://cf-hls-media.sndcdn.com/playlist/x.128.mp3/playlist.m3u8" }
+    ])[0].uploader, "Leonard Cohen Archive");
+});

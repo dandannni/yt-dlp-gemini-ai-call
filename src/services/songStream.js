@@ -29,6 +29,7 @@ import path from "path";
 import crypto from "crypto";
 import { CONFIG, resolveSafeFilePath } from "../config.js";
 import { recordFailure, trackOutboundBytes } from "./logger.js";
+import { looksLikePreviewAudio } from "./songFilter.js";
 
 export const FRAME_BYTES = 108;          // MPEG-2 Layer III, 24 kbps, 16 kHz, no padding
 export const FRAME_SECONDS = 0.036;      // 576 samples / 16000 Hz
@@ -179,7 +180,8 @@ export function startSongRender(sourceUrl, { hash = "", title = "", durationHint
         const audioSecs = Math.round(job.flushed / BYTES_PER_SECOND);
         if (ok) {
             console.log(`[SongStream] ✅ Converted "${title || hash}" (${audioSecs}s of audio, ${(job.flushed / 1024).toFixed(0)} KB) in ${secs}s, first audio after ${job.firstBytesMs ?? "?"}ms`);
-            if (cachePath && audioSecs <= maxCacheSeconds) {
+            // A 30s preview of a longer track must never become the cached copy of the song
+            if (cachePath && audioSecs <= maxCacheSeconds && !looksLikePreviewAudio(audioSecs, job.durationHint)) {
                 try {
                     if (!fs.existsSync(cachePath)) {
                         fs.renameSync(job.path, cachePath);
