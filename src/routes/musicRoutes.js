@@ -10,7 +10,7 @@ import {
 } from "../services/tts.js";
 import { getPlayerSession } from "../services/player.js";
 import { consumePendingSongOffset } from "../services/resume.js";
-import { searchAndDownloadMusic, musicQueue, normalizeMusicQuery, searchSourceFromSettings } from "../services/music.js";
+import { searchAndDownloadMusic, musicQueue, normalizeMusicQuery, searchSourceFromSettings, callerChoosesSource } from "../services/music.js";
 import { analyzeAudioIntent } from "../services/gemini.js";
 import { recordFailure } from "../services/logger.js";
 import {
@@ -53,9 +53,11 @@ router.all("/menu", async (req, res) => {
     console.log(`[Music] 🎵 [Call: ${req.body.CallSid}] Opening Music Menu (Lang: ${isEn ? "English" : "Hebrew"})`);
 
     const onYouTube = searchSourceFromSettings(user.settings) === "youtube";
+    // Songs come from SoundCloud for everyone unless MUSIC_PRIMARY_SOURCE=caller, so the switch is only offered then
+    const canSwitch = callerChoosesSource();
     const prompt = isEn
-        ? `Music Menu. Press 1 to search for a song, 2 for history, 3 for saved songs, 4 for playlists, 5 to switch search to ${onYouTube ? "SoundCloud" : "YouTube"}, Star for main menu.`
-        : `מוזיקה: 1 לחיפוש שיר, 2 להיסטוריה, 3 לשירים שמורים, 4 לפלייליסטים, 5 למעבר לחיפוש ב${onYouTube ? "סאונדקלאוד" : "יוטיוב"}, כוכבית לתפריט הראשי.`;
+        ? `Music Menu. Press 1 to search for a song, 2 for history, 3 for saved songs, 4 for playlists, ${canSwitch ? `5 to switch search to ${onYouTube ? "SoundCloud" : "YouTube"}, ` : ""}Star for main menu.`
+        : `מוזיקה: 1 לחיפוש שיר, 2 להיסטוריה, 3 לשירים שמורים, 4 לפלייליסטים, ${canSwitch ? `5 למעבר לחיפוש ב${onYouTube ? "סאונדקלאוד" : "יוטיוב"}, ` : ""}כוכבית לתפריט הראשי.`;
 
     await gatherPlayOrSay(
         r,
@@ -132,6 +134,15 @@ router.all("/menu-action", async (req, res) => {
     if (key === "4") {
         // Named Playlists Management
         r.redirect(`${CONFIG.BASE_URL}/music/playlists`);
+        return res.type("text/xml").send(r.toString());
+    }
+
+    if (key === "5" && !callerChoosesSource()) {
+        const msg = isEn ? "Songs are searched on SoundCloud." : "שירים מחופשים בסאונדקלאוד.";
+        await playInterruptible(r, msg, `${CONFIG.BASE_URL}/music/menu`, {
+            voice: isEn ? user.settings?.english_voice : user.settings?.hebrew_voice
+        });
+        r.redirect(`${CONFIG.BASE_URL}/music/menu`);
         return res.type("text/xml").send(r.toString());
     }
 

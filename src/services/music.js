@@ -9,6 +9,7 @@ import { recordFailure } from "./logger.js";
 import { findCachedSong, recordSongPlay, songCacheFilename, enforceDiskLimit } from "./songCache.js";
 import { startSongRender } from "./songStream.js";
 import { getWarpProxyUrl, ytDlpProxyArgs } from "./warp.js";
+import { rankSongCandidates, scoreSongCandidate } from "./songFilter.js";
 
 export const musicQueue = new Map();
 
@@ -530,34 +531,14 @@ function downloadAudioToDisk(searchQuery, trackHash) {
 
 /**
  * Tier 1: SoundCloud Stream (Fast, reliable & immune to YouTube datacenter bot checks)
- * Uses scsearch6 to fetch candidates, ignores DRM tracks, and skips 30s previews
+ * Uses scsearch to fetch candidates, ignores DRM tracks, skips 30s previews, and ranks the
+ * results with songFilter.js so the original recording wins over remixes, covers and live versions.
  */
-const SC_VARIANT_WORDS = ["remix", "dj", "cover", "edit", "mashup", "bootleg", "nightcore", "sped up", "speed up",
-    "slowed", "reverb", "8d", "karaoke", "instrumental", "breakbeat", "flip", "rework", "live", "acoustic", "piano",
-    "lofi", "lo-fi", "tiktok", "mix", "version", "original by", "type beat", "bass boosted"];
+const SC_SEARCH_COUNT = Math.max(3, Math.min(10, Number(process.env.SC_SEARCH_COUNT) || 6));
 
-/**
- * Scores a SoundCloud search result: query words found in the title count up; remix/cover/DJ
- * words the caller didn't ask for, previews and very short or very long tracks count down.
- */
+/** Kept for older callers: same ranking as songFilter.js. */
 export function scoreSoundCloudCandidate(query, candidate) {
-    const norm = (t) => ` ${String(t || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9\u0590-\u05ff\s-]/g, " ").replace(/\s+/g, " ").trim()} `;
-    const q = norm(query);
-    const title = norm(candidate.title);
-    const words = q.trim().split(" ").filter(w => w.length >= 2 && !["by", "the", "and", "ft", "feat"].includes(w));
-    let score = 0;
-    for (const w of words) if (title.includes(` ${w} `) || title.includes(w)) score += 10;
-    for (const v of SC_VARIANT_WORDS) {
-        if (title.includes(` ${v} `) && !q.includes(` ${v} `)) score -= 15;
-    }
-    if (String(candidate.url || "").includes("/preview/")) score -= 40;
-    const d = Number(candidate.duration) || 0;
-    if (d) {
-        if (d < 60) score -= 30;
-        else if (d > 600) score -= 15;
-        else if (d >= 120 && d <= 330) score += 5;
-    }
-    return score;
+    return scoreSongCandidate(query, candidate);
 }
 
 // sc_fast.py (next to this file): search once, rank, resolve only the best match (one Python process)
@@ -565,10 +546,10 @@ const SC_FAST_SCRIPT = path.resolve(path.dirname(fileURLToPath(import.meta.url))
 const HAS_SC_FAST = fs.existsSync(SC_FAST_SCRIPT);
 const SC_FAST_TIMEOUT_MS = 20000;
 
-function extractSoundCloudFast(searchQuery) {
+function extractSoundCloudFast(searchQuery, scoreQuery = searchQuery) {
     return new Promise((resolve, reject) => {
         const start = Date.now();
-        const child = spawn("python3", [SC_FAST_SCRIPT, searchQuery, "6"]);
+        const child = spawn("python3", [SC_FAST_SCRIPT, searchQuery, String(SC_SEARCH_COUNT), scoreQuery]);
         let stdout = "";
         let stderr = "";
         let settled = false;
@@ -606,20 +587,20 @@ function extractSoundCloudFast(searchQuery) {
  * Finds a SoundCloud stream for a song with the original resolve-all-6 search. The fast
  * one-result pick (sc_fast.py) is tried first only when SC_FAST_PICK=on.
  */
-export async function extractSoundCloudStream(searchQuery) {
+export async function extractSoundCloudStream(searchQuery, scoreQuery = searchQuery) {
     // Off unless SC_FAST_PICK=on: on Render it timed out or found nothing on every real call so far
     // (while the full search below did find tracks), which only added time before the fallback.
     if (HAS_SC_FAST && process.env.SC_FAST_PICK === "on") {
         try {
-            return await extractSoundCloudFast(searchQuery);
+            return await extractSoundCloudFast(searchQuery, scoreQuery);
         } catch (err) {
             console.warn(`[Music] ⚠️ Fast SoundCloud pick failed (${String(err.message).slice(0, 140)}); using the full search`);
         }
     }
-    return extractSoundCloudStreamAll(searchQuery);
+    return extractSoundCloudStreamAll(searchQuery, scoreQuery);
 }
 
-function extractSoundCloudStreamAll(searchQuery) {
+function extractSoundCloudStreamAll(searchQuery, scoreQuery = searchQuery) {
     return new Promise((resolve, reject) => {
         const start = Date.now();
         const args = [
@@ -631,8 +612,9 @@ function extractSoundCloudStreamAll(searchQuery) {
             "--no-abort-on-error",
             "-f", "bestaudio/best",
             "-g",
-            "--print", "SCMETA\t%(duration)s\t%(title)s",
-            `scsearch6:${searchQuery}`
+            // Title last: it is the only field that may contain a tab
+            "--print", "SCMETA\t%(duration)s\t%(view_count)s\t%(uploader)s\t%(title)s",
+            `scsearch${SC_SEARCH_COUNT}:${searchQuery}`
         ];
 
         const child = spawn(getYtDlpBinary(), args);
@@ -653,21 +635,18 @@ function extractSoundCloudStreamAll(searchQuery) {
             let meta = null;
             for (const line of lines) {
                 if (line.startsWith("SCMETA")) {
-                    const [, dur, ...rest] = line.split("\t");
-                    meta = { duration: Number(dur) || 0, title: rest.join("\t") || searchQuery };
+                    meta = parseSoundCloudMeta(line, searchQuery);
                 } else if (line.startsWith("http://") || line.startsWith("https://")) {
-                    candidates.push({ title: meta?.title || searchQuery, duration: meta?.duration || 0, url: line, order: candidates.length });
+                    candidates.push({ ...(meta || { title: searchQuery, duration: 0 }), url: line, order: candidates.length });
                     meta = null;
                 }
             }
 
             // Pick the original song, not a DJ remix, cover or 30s preview
-            const ranked = candidates
-                .map(c => ({ ...c, score: scoreSoundCloudCandidate(searchQuery, c) }))
-                .sort((a, b) => b.score - a.score || a.order - b.order);
+            const ranked = rankSongCandidates(scoreQuery, candidates);
             const chosen = ranked[0];
             if (ranked.length > 1) {
-                console.log(`[Music] 🎚️ SoundCloud picks for "${searchQuery}": ${ranked.slice(0, 4).map(c => `${c.score}:${c.title.slice(0, 40)}`).join(" | ")}`);
+                console.log(`[Music] 🎚️ SoundCloud picks for "${searchQuery}": ${ranked.slice(0, 4).map(c => `${c.score}:${c.title.slice(0, 40)}${c.uploader ? ` (${c.uploader.slice(0, 20)})` : ""}`).join(" | ")}`);
             }
 
             if (chosen && chosen.url) {
@@ -680,6 +659,18 @@ function extractSoundCloudStreamAll(searchQuery) {
 
         child.on("error", (err) => reject(err));
     });
+}
+
+/** Parses one "SCMETA<tab>duration<tab>plays<tab>uploader<tab>title" line printed by yt-dlp. */
+export function parseSoundCloudMeta(line, fallbackTitle = "") {
+    const [, dur, plays, uploader, ...rest] = String(line).split("\t");
+    const clean = (v) => (v === undefined || v === "NA" ? "" : v);
+    return {
+        duration: Number(clean(dur)) || 0,
+        plays: Number(clean(plays)) || 0,
+        uploader: clean(uploader),
+        title: clean(rest.join("\t")) || fallbackTitle
+    };
 }
 
 function formatDurationSeconds(sec) {
@@ -1023,6 +1014,20 @@ export function searchSourceFromSettings(settings) {
     return String(settings?.search_engine || "").startsWith("ytsearch") ? "youtube" : "soundcloud";
 }
 
+/**
+ * SoundCloud is the main song source for everyone: YouTube blocks the server's IP and flags its
+ * cookies, so calls that started on YouTube kept waiting for it to fail. MUSIC_PRIMARY_SOURCE=caller
+ * brings back each caller's own choice (Music menu, key 5). YOUTUBE_FALLBACK=off skips YouTube
+ * entirely when SoundCloud has no match.
+ */
+export function callerChoosesSource() {
+    return String(process.env.MUSIC_PRIMARY_SOURCE || "soundcloud").toLowerCase() === "caller";
+}
+
+export function youtubeFallbackEnabled() {
+    return String(process.env.YOUTUBE_FALLBACK || "on").toLowerCase() !== "off";
+}
+
 // When YouTube fails (often bot-blocked on cloud servers), callers who chose it get SoundCloud first
 // for a while, so each song doesn't wait on YouTube timing out again.
 const YOUTUBE_RETRY_AFTER_MS = 10 * 60 * 1000;
@@ -1153,7 +1158,7 @@ export async function searchAndDownloadMusic(callSid, query, options = {}) {
     // 3. Multi-tier resolution. The caller's chosen source (Music menu, key 5) is tried first,
     //    and the other source is the fallback so a song still plays when one of them is blocked.
     let resolved = null;
-    const source = options.source || (options.phone ? await getUserSearchSource(options.phone) : "soundcloud");
+    const source = options.source || (callerChoosesSource() && options.phone ? await getUserSearchSource(options.phone) : "soundcloud");
 
     const trySoundCloud = async () => {
         if (resolved) return;
@@ -1166,7 +1171,7 @@ export async function searchAndDownloadMusic(callSid, query, options = {}) {
         if (resolved) return;
         try {
             console.log(`[Music] 🔄 [Call: ${callSid}] Retrying SoundCloud for "${cleanQuery} audio"...`);
-            resolved = await extractSoundCloudStream(`${cleanQuery} audio`);
+            resolved = await extractSoundCloudStream(`${cleanQuery} audio`, cleanQuery);
         } catch (e1b) {
             console.warn(`[Music] ⚠️ SoundCloud retry failed: ${e1b.message}`);
         }
@@ -1229,11 +1234,14 @@ export async function searchAndDownloadMusic(callSid, query, options = {}) {
         if (!resolved) youtubeDownUntil = 0;
     } else {
         await trySoundCloud();
-        await tryYouTube();
+        // YouTube is only a fallback here, and skipped while it is known to be blocked, so a
+        // song missing from SoundCloud doesn't keep the caller waiting on a YouTube timeout.
+        if (!resolved && youtubeFallbackEnabled() && Date.now() >= youtubeDownUntil) await tryYouTube();
+        else if (!resolved) console.log(`[Music] ⏭️ [Call: ${callSid}] SoundCloud found nothing; YouTube ${youtubeFallbackEnabled() ? "failed recently" : "fallback is off"}, skipping it`);
     }
 
-    // Tier 4: Direct local audio download to disk
-    if (!resolved) {
+    // Tier 4: Direct local audio download to disk (from YouTube, so skipped when YouTube is off or blocked)
+    if (!resolved && (source === "youtube" || (youtubeFallbackEnabled() && Date.now() >= youtubeDownUntil))) {
         try {
             console.log(`[Music] 📥 [Call: ${callSid}] Direct disk download for "${cleanQuery}"...`);
             resolved = await downloadAudioToDisk(cleanQuery, trackHash);
