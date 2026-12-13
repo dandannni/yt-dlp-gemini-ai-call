@@ -1,7 +1,7 @@
 import express from "express";
 import twilio from "twilio";
 import { CONFIG, isHebrewText } from "../config.js";
-import { searchYouTubeChannels, getYouTubeChannelVideos } from "../services/podcasts.js";
+import { searchYouTubeChannels, getYouTubeChannelVideos, getPodcastEpisodes, PODCAST_CATALOG } from "../services/podcasts.js";
 import { getPodcastSession, startPodcastEpisodePlayback } from "./podcastRoutes.js";
 import {
     gatherSegmentsOrSay,
@@ -16,6 +16,9 @@ const router = express.Router();
 const VoiceResponse = twilio.twiml.VoiceResponse;
 
 const ytSessions = new Map();
+
+// Built-in shows on this menu (digit -> PODCAST_CATALOG id). They play from the show's audio feed, not YouTube.
+const FEATURED_SHOWS = { "3": 7, "4": 8 };
 
 export function getYtSession(callSid) {
     if (!ytSessions.has(callSid)) {
@@ -35,8 +38,8 @@ router.all("/menu", async (req, res) => {
 
     const channels = user.youtube_channels || [];
     const prompt = isEn
-        ? `YouTube Audio Channels. You follow ${channels.length} channels. Press 1 to browse your channels, 2 to subscribe to a new channel by voice, or Star for podcasts menu.`
-        : `ערוצי יוטיוב להאזנה. יש לך ${channels.length} ערוצים שמורים. לחץ 1 לדפדוף בערוצים, 2 להוספת ערוץ חדש בקול, או כוכבית לתפריט פודקאסטים.`;
+        ? `YouTube Audio Channels. You follow ${channels.length} channels. Press 1 to browse your channels, 2 to subscribe to a new channel by voice, 3 for The Tonight Show with Jimmy Fallon, 4 for Huge If True with Cleo Abram, or Star for podcasts menu.`
+        : `ערוצי יוטיוב להאזנה. יש לך ${channels.length} ערוצים שמורים. לחץ 1 לדפדוף בערוצים, 2 להוספת ערוץ חדש בקול, 3 לתוכנית הלילה עם ג'ימי פאלון, 4 להיוג' איף טרו עם קליאו אברם, או כוכבית לתפריט פודקאסטים.`;
 
     await gatherSegmentsOrSay(r, [{ text: prompt }], `${CONFIG.BASE_URL}/youtube/select`, 1, 8, ttsOpts);
     r.redirect(`${CONFIG.BASE_URL}/podcasts/menu`);
@@ -88,6 +91,28 @@ router.all("/select", async (req, res) => {
             timeout: 15,
             finishOnKey: "#"
         });
+        return res.type("text/xml").send(r.toString());
+    }
+
+    if (FEATURED_SHOWS[key]) {
+        const podId = FEATURED_SHOWS[key];
+        const show = PODCAST_CATALOG.find(p => p.id === podId);
+        console.log(`[YouTube] 🎙️ [Call: ${req.body.CallSid}] Opening featured show "${show.titleEn}"`);
+        const episodes = await getPodcastEpisodes(podId);
+        if (!episodes.length) {
+            recordFailure("PODCAST_EMPTY", `No episodes returned for ${show.titleEn}`, { callSid: req.body?.CallSid, path: req.originalUrl });
+            const msg = isEn ? "No episodes found at this time." : "לא נמצאו פרקים כרגע.";
+            await playInterruptible(r, msg, `${CONFIG.BASE_URL}/youtube/menu`, ttsOpts);
+            r.redirect(`${CONFIG.BASE_URL}/youtube/menu`);
+            return res.type("text/xml").send(r.toString());
+        }
+        const podSession = getPodcastSession(req.body.CallSid);
+        podSession.podcastId = podId;
+        podSession.podcastTitle = show.titleEn;
+        podSession.feedUrl = show.feedUrl;
+        podSession.episodes = episodes;
+        podSession.epIndex = 0;
+        r.redirect(`${CONFIG.BASE_URL}/podcasts/browse`);
         return res.type("text/xml").send(r.toString());
     }
 

@@ -44,6 +44,7 @@ import voiceCommandRoutes from "./src/routes/voiceCommandRoutes.js";
 import youtubeRoutes from "./src/routes/youtubeRoutes.js";
 import appRoutes from "./src/routes/appRoutes.js";
 import resumeRoutes from "./src/routes/resumeRoutes.js";
+import { serveHugeEpisode, HUGE_AUDIO_ROUTE } from "./src/services/hugeAudio.js";
 
 const app = express();
 app.set("trust proxy", 1);
@@ -60,7 +61,7 @@ app.use((req, res, next) => {
         CONFIG.BASE_URL = `${proto}://${fwdHost}`.replace(/\/$/, "");
     }
 
-    const isAudioPath = req.path.startsWith("/audio") || req.path.startsWith("/tracks") || req.path === "/stream-audio" || req.path === "/song-chunk" || (req.path.startsWith("/music/") && req.path.endsWith(".mp3"));
+    const isAudioPath = req.path.startsWith("/audio") || req.path.startsWith(HUGE_AUDIO_ROUTE) || req.path.startsWith("/tracks") || req.path === "/stream-audio" || req.path === "/song-chunk" || (req.path.startsWith("/music/") && req.path.endsWith(".mp3"));
     const isHealthPath = req.path === "/health" || req.path === "/ping" || req.path === "/" || req.path === "/favicon.ico";
     const isAppPath = req.path === "/app" || req.path.startsWith("/app/");
     const callSid = req.body?.CallSid || req.query?.callSid || null;
@@ -269,6 +270,7 @@ app.post("/admin/upload-track", express.raw({ type: "*/*", limit: "25mb" }), asy
 app.get("/audio/:filename", serveAudioFile);
 app.get("/tracks/:filename", serveAudioFile);
 app.get("/music/:filename", serveAudioFile); // backward compatibility alias
+app.get(`${HUGE_AUDIO_ROUTE}/:file`, serveHugeEpisode); // Cleo Abram's newest videos as audio (see src/services/hugeAudio.js)
 
 // ------------------------------------------------------------------------------
 // Universal Streaming & Seeking Player Engine (FFmpeg -ss offset)
