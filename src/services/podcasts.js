@@ -68,7 +68,8 @@ export const PODCAST_CATALOG = [
         id: 8,
         title: "Huge If True with Cleo Abram",
         titleEn: "Huge If True with Cleo Abram",
-        feedUrl: "https://feed.podbean.com/cleoabram931/feed.xml",
+        // Cleo Abram's own audio feed on Spreaker (owner and copyright: Cleo Abram)
+        feedUrl: "https://www.spreaker.com/show/6776973/episodes/feed",
         searchTerm: "Huge+If+True+Cleo+Abram"
     }
 ];
