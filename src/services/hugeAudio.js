@@ -1,8 +1,10 @@
 // ==============================================================================
 // Cleo Abram's "Huge If True" newest videos, as audio
 //
-// YouTube blocks Render, so a GitHub Actions job (.github/workflows/huge-audio.yml)
-// downloads new videos as MP3 into the "huge-audio" release of this repo. Here we read
+// YouTube blocks Render (and GitHub Actions, even through WARP), so new videos have to be
+// downloaded elsewhere, e.g. a home PC, as MP3 into the "huge-audio" release of this repo,
+// with an episodes.json list ({ episodes: [{ id, title, description, published, file }] }).
+// Nothing fills that release yet. Here we read
 // that release's episodes.json, and serve each MP3 from a local disk copy so Twilio and
 // FFmpeg can seek in it.
 //
