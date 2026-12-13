@@ -65,21 +65,37 @@ def upload(path):
 
 
 YTDLP_BASE = ["yt-dlp", "--no-warnings", "--js-runtimes", "node"]
+PROXY = os.environ.get("HUGE_PROXY", "")
+log["proxy"] = bool(PROXY)
+
+
+def ytdlp(args):
+    """Through WARP when it is up; on a block, once more on the other route."""
+    routes = [["--proxy", PROXY], []] if PROXY else [[]]
+    last = None
+    for route in routes:
+        try:
+            return run(YTDLP_BASE + route + args)
+        except RuntimeError as err:
+            last = err
+            if "not a bot" not in str(err) and "403" not in str(err):
+                raise
+    raise last
 
 
 def list_channel():
-    out = run(YTDLP_BASE + ["--flat-playlist", "-J", "--playlist-end", str(SCAN), CHANNEL_URL]).stdout
+    out = ytdlp(["--flat-playlist", "-J", "--playlist-end", str(SCAN), CHANNEL_URL]).stdout
     return json.loads(out).get("entries", []) or []
 
 
 def video_info(video_id):
-    out = run(YTDLP_BASE + ["-J", "--skip-download", f"https://www.youtube.com/watch?v={video_id}"]).stdout
+    out = ytdlp(["-J", "--skip-download", f"https://www.youtube.com/watch?v={video_id}"]).stdout
     return json.loads(out)
 
 
 def download_audio(video_id, workdir):
     target = os.path.join(workdir, f"{video_id}.%(ext)s")
-    run(YTDLP_BASE + [
+    ytdlp([
         "-f", "bestaudio/best", "-x", "--audio-format", "mp3",
         "--postprocessor-args", "ExtractAudio:-ac 1 -b:a 64k",
         "-o", target, f"https://www.youtube.com/watch?v={video_id}",
