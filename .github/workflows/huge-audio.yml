@@ -23,16 +23,24 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.13"
+      # Each step reports the end of its output as an annotation when it fails, so the
+      # reason shows on the commit's check run without opening the logs.
       - name: Install yt-dlp and ffmpeg
         run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
-          pip install -q $(grep -E '^(yt-dlp|yt-dlp-ejs|curl_cffi|certifi|brotli|mutagen|pycryptodomex|websockets|requests|urllib3|idna|charset-normalizer|cffi|pycparser)==' requirements.txt)
-          yt-dlp --version
+          set -o pipefail
+          {
+            sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+            python -m pip install -q $(grep -E '^(yt-dlp|yt-dlp-ejs|curl_cffi)==' requirements.txt)
+            yt-dlp --version
+          } 2>&1 | tee install.log || { echo "::error title=install failed::$(tail -c 900 install.log | tr '\n' ' ')"; exit 1; }
       - name: Save new videos as audio
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: python .github/scripts/huge_audio.py
+        run: |
+          set -o pipefail
+          python .github/scripts/huge_audio.py 2>&1 | tee run.log || { echo "::error title=huge-audio failed::$(grep -E '!!|Error|ERROR|exit' run.log | tail -c 900 | tr '\n' ' ')"; exit 1; }
+          echo "::notice title=huge-audio::$(tail -c 600 run.log | tr '\n' ' ')"
