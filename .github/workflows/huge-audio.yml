@@ -1,6 +1,6 @@
 # Saves Cleo Abram's newest YouTube videos as audio for the phone app (Podcasts > 9 > 4).
 # YouTube blocks the Render server, so the download happens here and the call app reads
-# the files from the "huge-audio" release. See .github/scripts/huge_audio.py.
+# the files from the "huge-audio" release. See .github/huge_audio.py.
 name: huge-audio
 
 on:
@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
   push:
     branches: [claude/project-thread-rf2jd2]
-    paths: [".github/workflows/huge-audio.yml", ".github/scripts/huge_audio.py"]
+    paths: [".github/workflows/huge-audio.yml", ".github/huge_audio.py"]
 
 permissions:
   contents: write
@@ -39,7 +39,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           exec > >(tee -a ci.log) 2>&1
-          python .github/scripts/huge_audio.py
+          python .github/huge_audio.py
       # The end of the log as annotations, so the result shows on the commit's check run.
       - name: Report
         if: always()
