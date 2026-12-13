@@ -27,20 +27,24 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: "3.13"
-      # Each step reports the end of its output as an annotation when it fails, so the
-      # reason shows on the commit's check run without opening the logs.
       - name: Install yt-dlp and ffmpeg
         run: |
-          set -o pipefail
-          {
-            sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
-            python -m pip install -q $(grep -E '^(yt-dlp|yt-dlp-ejs|curl_cffi)==' requirements.txt)
-            yt-dlp --version
-          } 2>&1 | tee install.log || { echo "::error title=install failed::$(tail -c 900 install.log | tr '\n' ' ')"; exit 1; }
+          exec > >(tee -a ci.log) 2>&1
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg
+          python -m pip install -q $(grep -E '^(yt-dlp|yt-dlp-ejs|curl_cffi)==' requirements.txt)
+          yt-dlp --version
       - name: Save new videos as audio
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          set -o pipefail
-          python .github/scripts/huge_audio.py 2>&1 | tee run.log || { echo "::error title=huge-audio failed::$(grep -E '!!|Error|ERROR|exit' run.log | tail -c 900 | tr '\n' ' ')"; exit 1; }
-          echo "::notice title=huge-audio::$(tail -c 600 run.log | tr '\n' ' ')"
+          exec > >(tee -a ci.log) 2>&1
+          python .github/scripts/huge_audio.py
+      # The end of the log as annotations, so the result shows on the commit's check run.
+      - name: Report
+        if: always()
+        run: |
+          touch ci.log
+          grep -vE '^\+ |^\[download\] +[0-9.]+%' ci.log | tail -n 40 | cut -c1-400 | while IFS= read -r line; do
+            echo "::notice title=log::${line//%/%25}"
+          done
