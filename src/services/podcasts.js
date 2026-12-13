@@ -3,6 +3,7 @@ import fs from "fs";
 import { CONFIG } from "../config.js";
 import { recordFailure } from "./logger.js";
 import { resolveYouTubeAudioStream } from "./music.js";
+import { getHugeAudioEpisodes } from "./hugeAudio.js";
 
 let parser = null;
 try {
@@ -70,7 +71,9 @@ export const PODCAST_CATALOG = [
         titleEn: "Huge If True with Cleo Abram",
         // Cleo Abram's own audio feed on Spreaker (owner and copyright: Cleo Abram)
         feedUrl: "https://www.spreaker.com/show/6776973/episodes/feed",
-        searchTerm: "Huge+If+True+Cleo+Abram"
+        searchTerm: "Huge+If+True+Cleo+Abram",
+        // Newer videos saved as audio by the huge-audio GitHub job (see hugeAudio.js)
+        extraSource: "huge-audio"
     }
 ];
 
@@ -342,7 +345,32 @@ export async function getPodcastEpisodesByFeedUrl(feedUrl, label = "Custom Podca
 export async function getPodcastEpisodes(podcastId) {
     const podcast = PODCAST_CATALOG.find(p => p.id === parseInt(podcastId));
     if (!podcast) return [];
+    if (podcast.extraSource === "huge-audio") {
+        const [saved, official] = await Promise.all([
+            getHugeAudioEpisodes(),
+            getPodcastEpisodesByFeedUrl(podcast.feedUrl, podcast.titleEn)
+        ]);
+        const cleaned = saved.map(ep => ({ ...ep, title: cleanPodcastTitle(ep.title), description: cleanPodcastDescription(ep.description) }));
+        return mergeEpisodeLists(cleaned, official);
+    }
     return getPodcastEpisodesByFeedUrl(podcast.feedUrl, podcast.titleEn);
+}
+
+/** Newest first, one copy of each title (the first list wins on duplicates). */
+export function mergeEpisodeLists(primary = [], secondary = []) {
+    const norm = (t) => (t || "").toLowerCase().replace(/[^a-z0-9\u0590-\u05ff]+/g, " ").trim();
+    const seen = new Set();
+    const merged = [];
+    for (const ep of [...primary, ...secondary]) {
+        const key = norm(ep.title);
+        if (key && seen.has(key)) continue;
+        seen.add(key);
+        merged.push(ep);
+    }
+    const time = (ep) => { const t = Date.parse(ep.pubDate || ""); return Number.isNaN(t) ? 0 : t; };
+    return merged
+        .sort((a, b) => time(b) - time(a))
+        .map((ep, idx) => ({ ...ep, index: idx }));
 }
 
 /**
