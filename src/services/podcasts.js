@@ -55,6 +55,21 @@ export const PODCAST_CATALOG = [
         titleEn: "Waveform MKBHD Podcast",
         feedUrl: "https://feeds.megaphone.fm/STU4418364045",
         searchTerm: "Waveform+MKBHD"
+    },
+    // YouTube shows as audio: YouTube blocks the server, so these use each show's podcast feed.
+    {
+        id: 7,
+        title: "The Tonight Show Starring Jimmy Fallon",
+        titleEn: "The Tonight Show Starring Jimmy Fallon",
+        feedUrl: "https://rss.art19.com/the-tonight-show-jimmy-fallon",
+        searchTerm: "Tonight+Show+Jimmy+Fallon"
+    },
+    {
+        id: 8,
+        title: "Huge If True with Cleo Abram",
+        titleEn: "Huge If True with Cleo Abram",
+        feedUrl: "https://feed.podbean.com/cleoabram931/feed.xml",
+        searchTerm: "Huge+If+True+Cleo+Abram"
     }
 ];
 

@@ -56,7 +56,9 @@ const PODCAST_ALIASES = [
     { id: 3, patterns: [/ehad/i, /echad/i, /bayom/i, /one day/i, /אחד ביום/i] },
     { id: 4, patterns: [/technologia/i, /technology/i, /עושים טכנולוגיה/i] },
     { id: 5, patterns: [/tshuva/i, /teshuva/i, /hateshuva/i, /doron/i, /התשובה/i] },
-    { id: 6, patterns: [/waveform/i, /mkbhd/i, /marques/i, /מרקז/i, /וייבפורם/i] }
+    { id: 6, patterns: [/waveform/i, /mkbhd/i, /marques/i, /מרקז/i, /וייבפורם/i] },
+    { id: 7, patterns: [/tonight\s*show/i, /fallon/i, /falcon/i, /פאלון/i, /הטונייט/i] },
+    { id: 8, patterns: [/cleo/i, /abrams?/i, /huge\s*if\s*true/i, /קליאו/i] }
 ];
 
 function matchBuiltInOrCustomPodcast(query, customList = []) {
