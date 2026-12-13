@@ -45,6 +45,8 @@ jobs:
         if: always()
         run: |
           touch ci.log
-          grep -vE '^\+ |^\[download\] +[0-9.]+%' ci.log | tail -n 40 | cut -c1-400 | while IFS= read -r line; do
-            echo "::notice title=log::${line//%/%25}"
+          # GitHub shows at most 10 annotations per step: 8 notices of 6 log lines each.
+          grep -vE '^\+ |^\[download\] +[0-9.]+%' ci.log | tail -n 48 | cut -c1-300 | paste - - - - - - | while IFS= read -r chunk; do
+            chunk="${chunk//%/%25}"
+            echo "::notice title=log::${chunk//$'\t'/ ⏎ }"
           done
