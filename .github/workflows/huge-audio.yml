@@ -1,0 +1,38 @@
+# Saves Cleo Abram's newest YouTube videos as audio for the phone app (Podcasts > 9 > 4).
+# YouTube blocks the Render server, so the download happens here and the call app reads
+# the files from the "huge-audio" release. See .github/scripts/huge_audio.py.
+name: huge-audio
+
+on:
+  schedule:
+    - cron: "17 */4 * * *"   # every 4 hours
+  workflow_dispatch:
+  push:
+    branches: [claude/project-thread-rf2jd2]
+    paths: [".github/workflows/huge-audio.yml", ".github/scripts/huge_audio.py"]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: huge-audio
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install yt-dlp and ffmpeg
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+          pip install -q $(grep -E '^(yt-dlp|yt-dlp-ejs|curl_cffi|certifi|brotli|mutagen|pycryptodomex|websockets|requests|urllib3|idna|charset-normalizer|cffi|pycparser)==' requirements.txt)
+          yt-dlp --version
+      - name: Save new videos as audio
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python .github/scripts/huge_audio.py
