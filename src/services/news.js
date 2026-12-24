@@ -10,7 +10,7 @@ export const NEWS_CHANNELS = {
         nameEn: "Ynet Breaking",
         nameHe: "מבזקי וויינט",
         urls: {
-            en: ["https://www.ynet.co.il/Integration/StoryRss3082.xml", "https://www.ynetnews.com/Integration/StoryRss3082.xml"],
+            en: ["https://www.ynetnews.com/Integration/StoryRss3082.xml", "https://www.ynet.co.il/Integration/StoryRss3082.xml"],
             he: ["https://www.ynet.co.il/Integration/StoryRss1854.xml", "https://www.ynet.co.il/Integration/StoryRss2.xml"]
         }
     },

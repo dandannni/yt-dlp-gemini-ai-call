@@ -17,7 +17,7 @@ import {
     summarizeChatSoFar,
     AVAILABLE_MODELS
 } from "../services/gemini.js";
-import { liveExitTargets } from "../services/liveCall.js";
+import { liveExitTargets, signMediaStreamToken } from "../services/liveCall.js";
 import {
     getUser,
     saveChatHistory,
@@ -709,8 +709,8 @@ router.all("/settings", async (req, res) => {
     console.log(`[Settings] ⚙️ [Call: ${req.body.CallSid}] Opening Settings Menu`);
 
     const prompt = isEn
-        ? "Settings. 1 English voice, 2 AI model, 3 persona style, 4 speech speed, 5 language, 6 Hebrew voice, 7 podcast speed, 8 Google search on or off, 9 to turn the what's new call opener on or off, 0 to hear your current settings, Star to return."
-        : "הגדרות. 1 קול בעברית, 2 מודל בינה מלאכותית, 3 סגנון שיחה, 4 קצב דיבור, 5 שפה, 6 קול באנגלית, 7 מהירות פודקאסטים, 8 חיפוש גוגל פועל או כבוי, 9 להפעלה או כיבוי של הודעת מה חדש בתחילת השיחה, 0 לשמיעת ההגדרות הנוכחיות, כוכבית לחזרה.";
+        ? "Settings. 1 English voice, 2 AI model, 3 persona style, 4 speech speed, 5 language, 6 Hebrew voice, 7 podcast speed, 8 Google search on or off, 9 for more system options including Menu 7 and music engine, 0 to hear your current settings, Star to return."
+        : "הגדרות. 1 קול בעברית, 2 מודל בינה מלאכותית, 3 סגנון שיחה, 4 קצב דיבור, 5 שפה, 6 קול באנגלית, 7 מהירות פודקאסטים, 8 חיפוש גוגל פועל או כבוי, 9 לאפשרויות נוספות כולל תפריט 7 ומנוע מוזיקה, 0 לשמיעת ההגדרות הנוכחיות, כוכבית לחזרה.";
 
     await gatherPlayOrSay(
         r,
@@ -853,26 +853,101 @@ router.all("/settings-action", async (req, res) => {
     }
 
     if (key === "9") {
-        const nextFlag = !isWhatsNewEnabled();
-        await setWhatsNewEnabled(nextFlag);
-        console.log(`[Settings] What's new announcement turned ${nextFlag ? "on" : "off"}`);
-        return say(nextFlag
-            ? (isEn ? "What's new is on. Calls will open with the latest Osim Historia episode and top headline." : "הודעת מה חדש הופעלה. השיחות ייפתחו בפרק האחרון של עושים היסטוריה ובכותרת המרכזית.")
-            : (isEn ? "What's new is off. Calls will go straight to the main menu." : "הודעת מה חדש כובתה. השיחות יעברו ישר לתפריט הראשי."));
+        r.redirect(`${CONFIG.BASE_URL}/chat/settings-more`);
+        return res.type("text/xml").send(r.toString());
     }
 
     if (key === "0") {
         const s = user.settings || {};
         const searchOn = s.web_search !== "off";
+        const menu7Hidden = Boolean(s.hide_albums_menu);
+        const engineLabel = String(s.search_engine || "").startsWith("ytsearch") ? "YouTube" : "SoundCloud";
+        const engineLabelHe = String(s.search_engine || "").startsWith("ytsearch") ? "יוטיוב" : "סאונדקלאוד";
+        const whatsNewOn = isWhatsNewEnabled() && s.whats_new_enabled !== false;
         const persona = PERSONA_LABELS[s.system_prompt_preset || "default"] || PERSONA_LABELS.default;
         const summary = isEn
-            ? `Language English. Model ${spokenModel(s.model || "gemini-2.5-flash", true)}. Persona ${persona.en}. English voice ${voiceLabel(s.english_voice)}. Hebrew voice ${voiceLabel(s.hebrew_voice)}. Speech speed ${spokenSpeed(s.tts_speed, true)}. Podcast speed ${Number(s.podcast_speed || 1)} times. Google search ${searchOn ? "on" : "off"}. What's new announcement ${isWhatsNewEnabled() ? "on" : "off"}.`
-            : `שפה עברית. מודל ${spokenModel(s.model || "gemini-2.5-flash", false)}. סגנון ${persona.he}. קול בעברית ${hebrewVoiceLabel(s.hebrew_voice)}. קול באנגלית ${voiceLabel(s.english_voice)}. קצב דיבור ${spokenSpeed(s.tts_speed, false)}. מהירות פודקאסטים ${Number(s.podcast_speed || 1)}. חיפוש גוגל ${searchOn ? "פועל" : "כבוי"}. הודעת מה חדש ${isWhatsNewEnabled() ? "פועלת" : "כבויה"}.`;
+            ? `Language English. Model ${spokenModel(s.model || "gemini-2.5-flash", true)}. Persona ${persona.en}. English voice ${voiceLabel(s.english_voice)}. Hebrew voice ${voiceLabel(s.hebrew_voice)}. Speech speed ${spokenSpeed(s.tts_speed, true)}. Podcast speed ${Number(s.podcast_speed || 1)} times. Google search ${searchOn ? "on" : "off"}. What's new announcement ${whatsNewOn ? "on" : "off"}. Menu 7 Featured Albums ${menu7Hidden ? "hidden" : "shown"}. Music search ${engineLabel}.`
+            : `שפה עברית. מודל ${spokenModel(s.model || "gemini-2.5-flash", false)}. סגנון ${persona.he}. קול בעברית ${hebrewVoiceLabel(s.hebrew_voice)}. קול באנגלית ${voiceLabel(s.english_voice)}. קצב דיבור ${spokenSpeed(s.tts_speed, false)}. מהירות פודקאסטים ${Number(s.podcast_speed || 1)}. חיפוש גוגל ${searchOn ? "פועל" : "כבוי"}. הודעת מה חדש ${whatsNewOn ? "פועלת" : "כבויה"}. תפריט 7 אלבומים ${menu7Hidden ? "מוסתר" : "מוצג"}. מנוע מוזיקה ${engineLabelHe}.`;
         return say(summary);
     }
 
     // Star (or no key) returns to the main menu, as before
     r.redirect(`${CONFIG.BASE_URL}/twiml`);
+    res.type("text/xml").send(r.toString());
+});
+
+/**
+ * More System Options Sub-menu: /chat/settings-more
+ * Syncs remaining website toggles onto the phone: What's New, Menu 7 visibility, Music search engine.
+ */
+router.all("/settings-more", async (req, res) => {
+    const r = new VoiceResponse();
+    const caller = req.body.From;
+    const user = await getUser(caller);
+    const isEn = user.settings?.language !== "he";
+
+    const prompt = isEn
+        ? "More options. 1 to toggle the what's new call opener, 2 to hide or show Menu 7 Featured Albums, 3 to switch music search between SoundCloud and YouTube, Star to go back."
+        : "אפשרויות נוספות. 1 להפעלה או כיבוי של הודעת מה חדש, 2 להסתרה או הצגה של תפריט 7 אלבומים מובילים, 3 להחלפת מנוע המוזיקה בין סאונדקלאוד ליוטיוב, כוכבית לחזרה.";
+
+    await gatherPlayOrSay(
+        r,
+        prompt,
+        `${CONFIG.BASE_URL}/chat/settings-more-action`,
+        1,
+        8,
+        settingsVoiceOpts(user, isEn)
+    );
+
+    r.redirect(`${CONFIG.BASE_URL}/chat/settings`);
+    res.type("text/xml").send(r.toString());
+});
+
+router.all("/settings-more-action", async (req, res) => {
+    const r = new VoiceResponse();
+    const caller = req.body.From;
+    const user = await getUser(caller);
+    const isEn = user.settings?.language !== "he";
+    const key = req.body.Digits;
+    const say = (text) => playInterruptible(r, text, `${CONFIG.BASE_URL}/chat/settings-more`, settingsVoiceOpts(user, isEn))
+        .then(() => res.type("text/xml").send(r.toString()));
+
+    if (key === "#") {
+        r.redirect(`${CONFIG.BASE_URL}/voice-command`);
+        return res.type("text/xml").send(r.toString());
+    }
+    if (key === "*") {
+        r.redirect(`${CONFIG.BASE_URL}/chat/settings`);
+        return res.type("text/xml").send(r.toString());
+    }
+    if (key === "1") {
+        const nextFlag = !isWhatsNewEnabled();
+        await setWhatsNewEnabled(nextFlag);
+        await updateUserSettings(caller, { whats_new_enabled: nextFlag });
+        console.log(`[Settings] What's new announcement turned ${nextFlag ? "on" : "off"}`);
+        return say(nextFlag
+            ? (isEn ? "What's new is on. Calls will open with the latest Osim Historia episode and top headline." : "הודעת מה חדש הופעלה. השיחות ייפתחו בפרק האחרון של עושים היסטוריה ובכותרת המרכזית.")
+            : (isEn ? "What's new is off. Calls will go straight to the main menu." : "הודעת מה חדש כובתה. השיחות יעברו ישר לתפריט הראשי."));
+    }
+    if (key === "2") {
+        const nextHidden = !Boolean(user.settings?.hide_albums_menu);
+        await updateUserSettings(caller, { hide_albums_menu: nextHidden });
+        console.log(`[Settings] Menu 7 Featured Albums ${nextHidden ? "hidden" : "shown"}`);
+        return say(nextHidden
+            ? (isEn ? "Menu 7 Featured Albums is now hidden." : "תפריט 7 אלבומים מובילים הוסתר כעת.")
+            : (isEn ? "Menu 7 Featured Albums is now shown on the main menu." : "תפריט 7 אלבומים מובילים מוצג כעת בתפריט הראשי."));
+    }
+    if (key === "3") {
+        const isYt = String(user.settings?.search_engine || "").startsWith("ytsearch");
+        const nextEngine = isYt ? "scsearch6:" : "ytsearch1:";
+        await updateUserSettings(caller, { search_engine: nextEngine });
+        console.log(`[Settings] Music search engine switched to ${nextEngine}`);
+        return say(nextEngine === "ytsearch1:"
+            ? (isEn ? "Music search engine switched to YouTube." : "מנוע חיפוש המוזיקה הוחלף ליוטיוב.")
+            : (isEn ? "Music search engine switched to SoundCloud." : "מנוע חיפוש המוזיקה הוחלף לסאונדקלאוד."));
+    }
+
+    r.redirect(`${CONFIG.BASE_URL}/chat/settings`);
     res.type("text/xml").send(r.toString());
 });
 
@@ -957,7 +1032,15 @@ router.all("/live-call", async (req, res) => {
     const ttsOpts = getUserTtsOptions(user);
 
     const wsBase = CONFIG.BASE_URL.replace(/^https:/i, "wss:").replace(/^http:/i, "ws:");
-    const wsUrl = `${wsBase}/media-stream?caller=${encodeURIComponent(caller)}&callSid=${encodeURIComponent(callSid)}`;
+    const wsTs = Date.now().toString();
+    const wsToken = signMediaStreamToken(callSid, caller, wsTs);
+    const wsParams = new URLSearchParams({
+        caller,
+        callSid,
+        ts: wsTs,
+        ...(wsToken ? { token: wsToken } : {})
+    });
+    const wsUrl = `${wsBase}/media-stream?${wsParams.toString()}`;
 
     const intro = isEn
         ? "Connecting live voice mode. Start speaking anytime, interrupt whenever you want, and press star when finished."

@@ -446,7 +446,7 @@ router.all("/wait-loop", async (req, res) => {
     // 3. Featured Album Shortcut
     if (intent === "album") {
         if (album) {
-            openAlbumById(callSid, album.id);
+            await openAlbumById(callSid, album.id);
             const msg = isEn ? `Opening ${album.title}.` : `פותח ${album.titleHe || album.title}.`;
             await playInterruptible(r, msg, `${CONFIG.BASE_URL}/albums/browse`, ttsOpts);
             r.redirect(`${CONFIG.BASE_URL}/albums/browse`);
@@ -532,6 +532,30 @@ router.all("/wait-loop", async (req, res) => {
         if (/hila|הילה/i.test(ql)) {
             await updateUserSettings(caller, { hebrew_voice: VOICES.HEBREW.Hila });
             await playInterruptible(r, "הקול הוגדר להילה.", `${CONFIG.BASE_URL}/twiml`, { ...ttsOpts, voice: VOICES.HEBREW.Hila });
+            r.redirect(`${CONFIG.BASE_URL}/twiml`);
+            return res.type("text/xml").send(r.toString());
+        }
+        if (/(menu\s*7|featured\s*album|אלבומים|תפריט\s*7)/i.test(ql) && /(hide|off|disable|הסתר|כבה|בטל)/i.test(ql)) {
+            await updateUserSettings(caller, { hide_albums_menu: true });
+            await playInterruptible(r, isEn ? "Menu 7 hidden." : "תפריט 7 הוסתר.", `${CONFIG.BASE_URL}/twiml`, ttsOpts);
+            r.redirect(`${CONFIG.BASE_URL}/twiml`);
+            return res.type("text/xml").send(r.toString());
+        }
+        if (/(menu\s*7|featured\s*album|אלבומים|תפריט\s*7)/i.test(ql) && /(show|on|enable|הצג|הפעל)/i.test(ql)) {
+            await updateUserSettings(caller, { hide_albums_menu: false });
+            await playInterruptible(r, isEn ? "Menu 7 shown." : "תפריט 7 מוצג כעת.", `${CONFIG.BASE_URL}/twiml`, ttsOpts);
+            r.redirect(`${CONFIG.BASE_URL}/twiml`);
+            return res.type("text/xml").send(r.toString());
+        }
+        if (/youtube|יוטיוב/i.test(ql)) {
+            await updateUserSettings(caller, { search_engine: "ytsearch1:" });
+            await playInterruptible(r, isEn ? "Music search engine switched to YouTube." : "מנוע חיפוש המוזיקה הוחלף ליוטיוב.", `${CONFIG.BASE_URL}/twiml`, ttsOpts);
+            r.redirect(`${CONFIG.BASE_URL}/twiml`);
+            return res.type("text/xml").send(r.toString());
+        }
+        if (/soundcloud|סאונדקלאוד/i.test(ql)) {
+            await updateUserSettings(caller, { search_engine: "scsearch6:" });
+            await playInterruptible(r, isEn ? "Music search engine switched to SoundCloud." : "מנוע חיפוש המוזיקה הוחלף לסאונדקלאוד.", `${CONFIG.BASE_URL}/twiml`, ttsOpts);
             r.redirect(`${CONFIG.BASE_URL}/twiml`);
             return res.type("text/xml").send(r.toString());
         }

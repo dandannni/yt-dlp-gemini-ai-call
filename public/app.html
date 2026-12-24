@@ -413,6 +413,9 @@ main.content.chat-mode {
 .segmented.cols-3 {
   grid-template-columns: repeat(3, 1fr);
 }
+.segmented.cols-5 {
+  grid-template-columns: repeat(auto-fit, minmax(64px, 1fr));
+}
 .segmented button {
   min-height: 36px;
   padding: 6px 8px;
@@ -908,14 +911,21 @@ audio.preview-audio {
       errorBanner: "",
       showOptions: false,
       lastSources: [],
+      lastSearchUsed: "none",
+      searchMode: "auto",
+      transitOpen: false,
+      transitQuery: "",
+      transitLoading: false,
+      transitSteps: [],
       summaryText: ""
     },
     // Browse
     notes: [],
     noteFilter: "",
     editingNoteIndex: null,
+    newPlaylistName: "",
     library: { likes: [], playlists: {}, music_history: [] },
-    // Audio: Vault, Podcasts, SoundCloud
+    // Audio: Vault, Podcasts, SoundCloud, DJ & Hits, YouTube
     tracks: [],
     tracksMongoConnected: true,
     trackFilter: "",
@@ -946,7 +956,33 @@ audio.preview-audio {
       searchError: "",
       searching: false,
       resolvingUrl: null,
-      playingTrack: null
+      playingTrack: null,
+      queue: [],
+      queueIndex: 0
+    },
+    dj: {
+      moods: [],
+      loading: false,
+      selectedMoodKey: "",
+      moodLabel: "",
+      songs: []
+    },
+    topHits: {
+      tracks: [],
+      updatedAt: 0,
+      source: "builtin",
+      loading: false
+    },
+    youtube: {
+      channels: [],
+      selectedChannel: null,
+      videos: [],
+      searchQuery: "",
+      searchResults: [],
+      searching: false,
+      loadingVideos: false,
+      resolvingUrl: null,
+      playingVideo: null
     },
     // Access
     callers: [],
@@ -1087,6 +1123,7 @@ audio.preview-audio {
     state.podcasts.playingEpisode = null;
     state.podcasts.playingUrl = null;
     state.soundcloud.playingTrack = null;
+    state.youtube.playingVideo = null;
   }
 
   function showLoggedOut(msg = "") {
@@ -1165,10 +1202,13 @@ audio.preview-audio {
         music_history: lRes.music_history || []
       };
     } else if (tab === "audio") {
-      const [tRes, pRes, lRes] = await Promise.all([
+      const [tRes, pRes, lRes, hitsRes, djRes, ytRes] = await Promise.all([
         api("/app/api/tracks"),
         api(`/app/api/podcasts/catalog${phoneQuery()}`),
-        api(`/app/api/library${phoneQuery()}`)
+        api(`/app/api/library${phoneQuery()}`),
+        api("/app/api/music/top-hits").catch(() => ({ tracks: [], updatedAt: 0 })),
+        api("/app/api/music/dj").catch(() => ({ moods: [] })),
+        api(`/app/api/youtube/channels${phoneQuery()}`).catch(() => ({ channels: [] }))
       ]);
       state.tracks = tRes.tracks || [];
       state.tracksMongoConnected = tRes.mongoConnected !== false;
@@ -1182,15 +1222,25 @@ audio.preview-audio {
         playlists: lRes.playlists || {},
         music_history: lRes.music_history || []
       };
+      state.topHits = {
+        ...state.topHits,
+        tracks: hitsRes.tracks || [],
+        updatedAt: hitsRes.updatedAt || 0,
+        source: hitsRes.source || "builtin"
+      };
+      state.dj.moods = djRes.moods || [];
+      state.youtube.channels = ytRes.channels || [];
     } else if (tab === "access") {
-      const [cRes, chatRes] = await Promise.all([
+      const [cRes, chatRes, stRes] = await Promise.all([
         api("/app/api/callers"),
-        api(`/app/api/chat${phoneQuery()}`)
+        api(`/app/api/chat${phoneQuery()}`),
+        api(`/app/api/status${phoneQuery()}`).catch(() => null)
       ]);
       state.callers = cRes.callers || [];
       state.chat.settings = chatRes.settings || {};
       state.chat.availableModels = chatRes.availableModels || [];
       state.chat.voices = chatRes.voices || { ENGLISH: {}, HEBREW: {} };
+      if (stRes) state.status = stRes;
       renderPhoneSwitcher();
     }
     render();
@@ -1367,7 +1417,9 @@ audio.preview-audio {
         el("span", { class: "pill", text: `EN: ${cfg.english_voice || "Jenny"}` }),
         el("span", { class: "pill", text: `HE: ${cfg.hebrew_voice || "Hila"}` }),
         el("span", { class: "pill", text: `Pod Speed: ${cfg.podcast_speed || 1}x` }),
-        el("span", { class: "pill", text: `Search: ${cfg.web_search === "off" ? "Off" : "On"}` })
+        el("span", { class: "pill", text: `Search: ${cfg.web_search === "off" ? "Off" : "On"}` }),
+        el("span", { class: `pill ${cfg.hide_albums_menu ? "warn" : "ok"}`, text: `Menu 7: ${cfg.hide_albums_menu ? "Hidden" : "Shown"}` }),
+        el("span", { class: "pill", text: `Music: ${String(cfg.search_engine || "").startsWith("ytsearch") ? "YouTube" : "SoundCloud"}` })
       ]),
       el("div", { class: "row wrap" }, [
         el("span", { class: "pill info", text: `Notes ${us.notesCount ?? 0}/30` }),
@@ -1478,6 +1530,11 @@ audio.preview-audio {
       el("option", { value: "en", text: "EN", selected: (cfg.language || "en") !== "he" }),
       el("option", { value: "he", text: "עב", selected: cfg.language === "he" })
     ]);
+    const searchModeSel = el("select", { class: "compact", "aria-label": "Turn Search Mode" }, [
+      el("option", { value: "auto", text: "Mode: Auto", selected: (ch.searchMode || "auto") === "auto" }),
+      el("option", { value: "force", text: "Force Web", selected: ch.searchMode === "force" }),
+      el("option", { value: "off", text: "Offline AI", selected: ch.searchMode === "off" })
+    ]);
 
     const updateAiCfg = async (patch) => {
       try {
@@ -1493,6 +1550,9 @@ audio.preview-audio {
     personaSel.addEventListener("change", () => updateAiCfg({ system_prompt_preset: personaSel.value }));
     langSel.addEventListener("change", () => updateAiCfg({ language: langSel.value }));
     searchSel.addEventListener("change", () => updateAiCfg({ web_search: searchSel.value }));
+    searchModeSel.addEventListener("change", () => {
+      state.chat.searchMode = searchModeSel.value;
+    });
 
     // Slim single-row chatbot top toolbar
     root.appendChild(el("div", { class: "chat-toolbar" }, [
@@ -1500,9 +1560,17 @@ audio.preview-audio {
         modelSel,
         personaSel,
         langSel,
-        searchSel
+        searchSel,
+        searchModeSel
       ]),
       el("div", { class: "row", style: "gap:4px; flex-shrink:0;" }, [
+        el("button", {
+          class: `btn-ghost btn-xs ${ch.transitOpen ? "active" : ""}`,
+          type: "button",
+          title: "Transit & Directions",
+          text: "🚌 Route",
+          onclick: () => { state.chat.transitOpen = !state.chat.transitOpen; render(); }
+        }),
         el("button", {
           class: `btn-ghost btn-xs ${ch.showOptions ? "active" : ""}`,
           type: "button",
@@ -1568,6 +1636,40 @@ audio.preview-audio {
       ]));
     }
 
+    if (ch.transitOpen) {
+      const trIn = el("input", { type: "search", dir: "auto", placeholder: "Next train Tel Aviv HaShalom to Haifa...", value: ch.transitQuery || "" });
+      trIn.addEventListener("input", () => { state.chat.transitQuery = trIn.value; });
+      const trForm = el("form", { class: "card", style: "padding:10px 12px; gap:8px; flex-shrink:0;" }, [
+        el("div", { class: "row-between" }, [
+          el("span", { class: "pill info", text: "Transit & Directions (Live Web)" }),
+          el("button", { class: "btn-ghost btn-xs", type: "button", text: "Close", onclick: () => { state.chat.transitOpen = false; render(); } })
+        ]),
+        el("div", { class: "row" }, [
+          trIn,
+          el("button", { class: "btn-primary btn-sm", type: "submit", disabled: ch.transitLoading, text: ch.transitLoading ? "..." : "Go", style: "flex-shrink:0;" })
+        ]),
+        ...(ch.transitSteps || []).map((stText, i) => el("div", { class: "item-card", style: "padding:7px 10px; font-size:12.5px;", dir: "auto", text: `${i + 1}. ${stText}` }))
+      ]);
+      trForm.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const q = trIn.value.trim();
+        if (!q) return;
+        state.chat.transitQuery = q;
+        state.chat.transitLoading = true;
+        render();
+        try {
+          const res = await api(`/app/api/transit${phoneQuery()}`, { method: "POST", body: { query: q } });
+          state.chat.transitSteps = res.steps || [];
+        } catch (err) {
+          showToast(err.message);
+        } finally {
+          state.chat.transitLoading = false;
+          render();
+        }
+      });
+      root.appendChild(trForm);
+    }
+
     // Full-height scrollable chatbot viewport
     const viewport = el("div", { class: "chat-viewport", id: "chatFeedScroll" });
 
@@ -1599,7 +1701,10 @@ audio.preview-audio {
       state.chat.lastSources = [];
       render();
       try {
-        const res = await api(`/app/api/chat${phoneQuery()}`, { method: "POST", body: { message: text } });
+        const res = await api(`/app/api/chat${phoneQuery()}`, {
+          method: "POST",
+          body: { message: text, searchMode: state.chat.searchMode || "auto" }
+        });
         if (res.error) {
           state.chat.chat_history = res.chat_history || prevHistory;
           state.chat.draft = text;
@@ -1609,6 +1714,7 @@ audio.preview-audio {
           state.chat.chat_history = res.chat_history || state.chat.chat_history;
           state.chat.last_conversation = res.last_conversation || state.chat.last_conversation;
           state.chat.lastSources = res.groundingSources || [];
+          state.chat.lastSearchUsed = res.searchUsed || "none";
         }
       } catch (err) {
         state.chat.chat_history = prevHistory;
@@ -1649,7 +1755,12 @@ audio.preview-audio {
             el("div", { class: "msg-ai-head" }, [
               el("div", { class: "msg-ai-id" }, [
                 el("span", { class: "ai-badge", text: "✦" }),
-                el("span", { text: "Voice OS AI" })
+                el("span", { text: "Voice OS AI" }),
+                isLastModel ? el("span", {
+                  class: `pill ${ch.lastSearchUsed === "google_search" ? "ok" : (ch.lastSearchUsed === "web_fallback" ? "info" : "")}`,
+                  style: "font-size:10px; padding:1px 7px;",
+                  text: ch.lastSearchUsed === "google_search" ? "🔍 Google Search" : (ch.lastSearchUsed === "web_fallback" ? "🌐 Live Web Search" : "⚡ Offline Model")
+                }) : null
               ]),
               el("button", {
                 class: "btn-ghost btn-xs",
@@ -1992,12 +2103,40 @@ audio.preview-audio {
       ]));
 
       const plEntries = Object.entries(lib.playlists || {});
+      const plNameInput = el("input", { type: "text", maxlength: "40", placeholder: "New playlist name...", value: state.newPlaylistName || "" });
+      plNameInput.addEventListener("input", () => { state.newPlaylistName = plNameInput.value; });
+      const createPlForm = el("form", { class: "row", style: "margin-bottom:8px;" }, [
+        plNameInput,
+        el("button", { class: "btn-primary btn-sm", type: "submit", text: "+ Create", style: "flex-shrink:0;" })
+      ]);
+      createPlForm.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const name = plNameInput.value.trim();
+        if (!name) return;
+        try {
+          const res = await api(`/app/api/music/playlists/create${phoneQuery()}`, { method: "POST", body: { name } });
+          state.library.playlists = res.playlists || {};
+          state.newPlaylistName = "";
+          showToast(`Playlist "${res.name}" ready`);
+          render();
+        } catch (err) { showToast(err.message); }
+      });
+
       root.appendChild(el("div", { class: "card" }, [
         el("h2", { class: "card-title", text: `Playlists (${plEntries.length})` }),
+        createPlForm,
         ...plEntries.map(([plName, items]) => el("div", { class: "item-card" }, [
-          el("div", { class: "row-between" }, [
+          el("div", { class: "row-between wrap" }, [
             el("strong", { text: plName }),
-            el("span", { class: "pill info", text: `${(items || []).length} tracks` })
+            el("div", { class: "row" }, [
+              el("span", { class: "pill info", text: `${(items || []).length} tracks` }),
+              (items || []).length > 0 ? el("button", {
+                class: "btn-primary btn-xs",
+                type: "button",
+                text: "▶ Play Queue",
+                onclick: () => startTrackQueue(items, plName)
+              }) : null
+            ])
           ]),
           (items || []).length === 0
             ? el("div", { class: "muted", text: "Empty playlist." })
@@ -2101,6 +2240,32 @@ audio.preview-audio {
     }
   }
 
+  async function startTrackQueue(items, label = "Queue") {
+    const list = (Array.isArray(items) ? items : [])
+      .map(item => typeof item === "string" ? { title: item, webpageUrl: "" } : item)
+      .filter(x => x && x.title);
+    if (list.length === 0) return showToast("Nothing to play");
+    state.soundcloud.queue = list;
+    state.soundcloud.queueIndex = 0;
+    state.audioSubTab = "soundcloud";
+    state.tab = "audio";
+    render();
+    showToast(`Playing ${label} (${list.length} tracks)`);
+    await playSoundCloudTrack(list[0]);
+  }
+
+  async function playNextQueuedTrack() {
+    const q = state.soundcloud.queue || [];
+    if (q.length === 0) return;
+    const nextIdx = state.soundcloud.queueIndex + 1;
+    if (nextIdx >= q.length) {
+      showToast("Queue finished");
+      return;
+    }
+    state.soundcloud.queueIndex = nextIdx;
+    await playSoundCloudTrack(q[nextIdx]);
+  }
+
   async function loadPodcastEpisodes(showObj) {
     state.podcasts.selectedShow = showObj;
     state.podcasts.loadingEpisodes = true;
@@ -2168,18 +2333,30 @@ audio.preview-audio {
   }
 
   function renderAudioTab(root) {
-    root.appendChild(el("div", { class: "segmented cols-3" }, [
+    root.appendChild(el("div", { class: "segmented cols-5" }, [
       el("button", {
         type: "button",
         class: state.audioSubTab === "soundcloud" ? "active" : "",
-        text: "SoundCloud",
+        text: "Music",
         onclick: () => { state.audioSubTab = "soundcloud"; render(); }
+      }),
+      el("button", {
+        type: "button",
+        class: state.audioSubTab === "dj" ? "active" : "",
+        text: "DJ & Hits",
+        onclick: () => { state.audioSubTab = "dj"; render(); }
       }),
       el("button", {
         type: "button",
         class: state.audioSubTab === "podcasts" ? "active" : "",
         text: "Podcasts",
         onclick: () => { state.audioSubTab = "podcasts"; render(); }
+      }),
+      el("button", {
+        type: "button",
+        class: state.audioSubTab === "youtube" ? "active" : "",
+        text: "YouTube",
+        onclick: () => { state.audioSubTab = "youtube"; render(); }
       }),
       el("button", {
         type: "button",
@@ -2191,10 +2368,286 @@ audio.preview-audio {
 
     if (state.audioSubTab === "soundcloud") {
       renderSoundCloudSubTab(root);
+    } else if (state.audioSubTab === "dj") {
+      renderDjHitsSubTab(root);
     } else if (state.audioSubTab === "podcasts") {
       renderPodcastsSubTab(root);
+    } else if (state.audioSubTab === "youtube") {
+      renderYouTubeSubTab(root);
     } else {
       renderVaultSubTab(root);
+    }
+  }
+
+  function renderDjHitsSubTab(root) {
+    const dj = state.dj;
+    const th = state.topHits;
+    const moods = dj.moods?.length ? dj.moods : [
+      { key: "1", id: "happy", en: "Happy", he: "שמח" },
+      { key: "2", id: "chill", en: "Chill", he: "רגוע" },
+      { key: "3", id: "energetic", en: "Energetic workout", he: "אנרגטי" },
+      { key: "4", id: "romantic", en: "Romantic", he: "רומנטי" },
+      { key: "5", id: "sad", en: "Sad & emotional", he: "עצוב" },
+      { key: "6", id: "focus", en: "Focus", he: "ריכוז" },
+      { key: "7", id: "party", en: "Party & dance", he: "מסיבה" },
+      { key: "8", id: "israeli", en: "Israeli hits", he: "ישראלי" }
+    ];
+
+    const runDjMood = async (moodKey) => {
+      state.dj.loading = true;
+      state.dj.selectedMoodKey = moodKey;
+      render();
+      try {
+        const res = await api(`/app/api/music/dj${phoneQuery()}`, { method: "POST", body: { moodKey } });
+        state.dj.songs = res.songs || [];
+        state.dj.moodLabel = res.mood?.en || "AI DJ";
+      } catch (err) {
+        showToast(err.message);
+      } finally {
+        state.dj.loading = false;
+        render();
+      }
+    };
+
+    root.appendChild(el("div", { class: "card hud-corners" }, [
+      el("div", { class: "card-header" }, [
+        el("div", {}, [
+          el("div", { class: "hud-kicker", text: "Menu 6 Synced" }),
+          el("h2", { class: "card-title", text: "AI DJ by Mood" })
+        ]),
+        dj.songs.length > 0 ? el("button", {
+          class: "btn-primary btn-xs",
+          type: "button",
+          text: "▶ Play Set",
+          onclick: () => startTrackQueue(dj.songs, `AI DJ (${dj.moodLabel})`)
+        }) : null
+      ]),
+      el("div", { class: "chip-row" }, [
+        ...moods.map(m => el("button", {
+          class: `chip-btn ${dj.selectedMoodKey === m.key ? "active" : ""}`,
+          type: "button",
+          disabled: dj.loading,
+          text: m.en,
+          onclick: () => runDjMood(m.key)
+        })),
+        el("button", {
+          class: `chip-btn ${dj.selectedMoodKey === "9" ? "active" : ""}`,
+          type: "button",
+          disabled: dj.loading,
+          text: "🎲 Surprise Me",
+          onclick: () => runDjMood("9")
+        })
+      ]),
+      dj.loading ? el("div", { class: "muted", text: "Building high-end DJ set..." }) : null,
+      ...(dj.songs || []).map((title, idx) => el("div", { class: "item-card row-between" }, [
+        el("span", { dir: "auto", style: "font-size:13px; font-weight:600; flex:1;", text: `${idx + 1}. ${title}` }),
+        el("button", {
+          class: "btn-ghost btn-xs",
+          type: "button",
+          text: "▶ Play",
+          onclick: () => startTrackQueue(dj.songs.slice(idx), dj.moodLabel || "AI DJ")
+        })
+      ]))
+    ]));
+
+    root.appendChild(el("div", { class: "card" }, [
+      el("div", { class: "card-header" }, [
+        el("div", {}, [
+          el("div", { class: "hud-kicker", text: "Auto-Updating Chart (24h)" }),
+          el("h2", { class: "card-title", text: `Spotify Global Top Hits (${th.tracks.length})` }),
+          th.updatedAt ? el("div", { class: "muted mono", style: "font-size:11px;", text: `Updated: ${fmtTime(th.updatedAt)} · ${th.source}` }) : null
+        ]),
+        el("div", { class: "row" }, [
+          th.tracks.length > 0 ? el("button", {
+            class: "btn-primary btn-xs",
+            type: "button",
+            text: "▶ Play Chart",
+            onclick: () => startTrackQueue(th.tracks, "Spotify Top Hits")
+          }) : null,
+          el("button", {
+            class: "btn-ghost btn-xs",
+            type: "button",
+            disabled: th.loading,
+            text: th.loading ? "..." : "↻ Refresh",
+            onclick: async () => {
+              state.topHits.loading = true;
+              render();
+              try {
+                const res = await api("/app/api/music/top-hits/refresh", { method: "POST" });
+                state.topHits.tracks = res.tracks || [];
+                state.topHits.updatedAt = res.updatedAt || Date.now();
+                state.topHits.source = res.source || "live-charts";
+                showToast("Chart refreshed");
+              } catch (err) {
+                showToast(err.message);
+              } finally {
+                state.topHits.loading = false;
+                render();
+              }
+            }
+          })
+        ])
+      ]),
+      ...(th.tracks || []).map((t, idx) => el("div", { class: "item-card row-between" }, [
+        el("div", { style: "flex:1; min-width:0;" }, [
+          el("div", { dir: "auto", style: "font-size:13px; font-weight:600;", text: `#${idx + 1} ${t.title}` }),
+          t.file ? el("span", { class: "pill ok", style: "font-size:10px; padding:1px 6px;", text: "Local Cached Match" }) : null
+        ]),
+        el("button", {
+          class: "btn-ghost btn-xs",
+          type: "button",
+          text: "▶ Play",
+          onclick: () => startTrackQueue(th.tracks.slice(idx), "Top Hits")
+        })
+      ]))
+    ]));
+  }
+
+  function renderYouTubeSubTab(root) {
+    const yt = state.youtube;
+    if (yt.playingVideo?.streamUrl) {
+      const audioEl = el("audio", {
+        class: "preview-audio",
+        controls: true,
+        autoplay: true,
+        src: yt.playingVideo.streamUrl
+      });
+      root.appendChild(el("div", { class: "card hud-corners" }, [
+        el("div", { class: "row-between" }, [
+          el("span", { class: "hud-kicker", text: "YouTube Audio Stream" }),
+          el("button", { class: "btn-ghost btn-xs", type: "button", text: "Stop", onclick: () => { stopPreviewAudio(); render(); } })
+        ]),
+        el("div", { dir: "auto", style: "font-weight:700; font-size:14px;", text: yt.playingVideo.title }),
+        audioEl
+      ]));
+    }
+
+    const ytIn = el("input", { type: "search", placeholder: "Search YouTube creator or channel...", value: yt.searchQuery || "" });
+    ytIn.addEventListener("input", () => { state.youtube.searchQuery = ytIn.value; });
+    const searchForm = el("form", { class: "card" }, [
+      el("div", { class: "card-header" }, [
+        el("div", {}, [
+          el("div", { class: "hud-kicker", text: "Audio YouTube Feeds" }),
+          el("h2", { class: "card-title", text: "Subscribe to Channel" })
+        ])
+      ]),
+      el("div", { class: "row" }, [
+        ytIn,
+        el("button", { class: "btn-primary btn-sm", type: "submit", disabled: yt.searching, text: yt.searching ? "..." : "Find", style: "flex-shrink:0;" })
+      ]),
+      ...(yt.searchResults || []).map(ch => el("div", { class: "item-card row-between wrap" }, [
+        el("div", { style: "font-weight:600; font-size:13px; flex:1;", text: ch.title }),
+        el("button", {
+          class: "btn-ghost btn-xs",
+          type: "button",
+          text: "+ Subscribe",
+          onclick: async () => {
+            try {
+              const res = await api(`/app/api/youtube/subscribe${phoneQuery()}`, {
+                method: "POST",
+                body: { channelId: ch.channelId, title: ch.title }
+              });
+              state.youtube.channels = res.channels || [];
+              showToast(`Subscribed to ${ch.title}`);
+              render();
+            } catch (err) { showToast(err.message); }
+          }
+        })
+      ]))
+    ]);
+    searchForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const q = ytIn.value.trim();
+      if (!q) return;
+      state.youtube.searching = true;
+      render();
+      try {
+        const res = await api(`/app/api/youtube/search?q=${encodeURIComponent(q)}`);
+        state.youtube.searchResults = res.results || [];
+      } catch (err) { showToast(err.message); }
+      finally {
+        state.youtube.searching = false;
+        render();
+      }
+    });
+    root.appendChild(searchForm);
+
+    root.appendChild(el("div", { class: "card" }, [
+      el("h2", { class: "card-title", text: `Subscribed Channels (${yt.channels.length})` }),
+      yt.channels.length === 0
+        ? el("div", { class: "muted", text: "No YouTube audio channels followed yet." })
+        : el("div", { style: "display:flex; flex-direction:column; gap:7px;" }, yt.channels.map((ch, idx) => el("div", { class: "item-card row-between wrap" }, [
+            el("div", { style: "font-weight:700; font-size:13.5px; flex:1;", text: ch.title }),
+            el("div", { class: "row" }, [
+              el("button", {
+                class: "btn-primary btn-xs",
+                type: "button",
+                text: "Videos",
+                onclick: async () => {
+                  state.youtube.selectedChannel = ch;
+                  state.youtube.loadingVideos = true;
+                  state.youtube.videos = [];
+                  render();
+                  try {
+                    const res = await api(`/app/api/youtube/videos?channelId=${encodeURIComponent(ch.channelId)}`);
+                    state.youtube.videos = res.videos || [];
+                  } catch (err) { showToast(err.message); }
+                  finally {
+                    state.youtube.loadingVideos = false;
+                    render();
+                  }
+                }
+              }),
+              el("button", {
+                class: "btn-danger btn-xs",
+                type: "button",
+                text: "Remove",
+                onclick: async () => {
+                  try {
+                    const res = await api(`/app/api/youtube/subscribe${phoneQuery()}`, { method: "DELETE", body: { index: idx } });
+                    state.youtube.channels = res.channels || [];
+                    render();
+                  } catch (err) { showToast(err.message); }
+                }
+              })
+            ])
+          ])))
+    ]));
+
+    if (yt.selectedChannel) {
+      root.appendChild(el("div", { class: "card" }, [
+        el("h2", { class: "card-title", text: `${yt.selectedChannel.title} Uploads` }),
+        yt.loadingVideos
+          ? el("div", { class: "muted", text: "Loading channel uploads..." })
+          : (yt.videos.length === 0
+              ? el("div", { class: "muted", text: "No recent videos found." })
+              : el("div", { style: "display:flex; flex-direction:column; gap:7px;" }, yt.videos.map(v => el("div", { class: "item-card row-between wrap" }, [
+                  el("div", { style: "flex:1; min-width:160px;" }, [
+                    el("div", { dir: "auto", style: "font-weight:600; font-size:13px;", text: v.title }),
+                    v.published ? el("div", { class: "muted mono", style: "font-size:11px;", text: fmtTime(v.published) }) : null
+                  ]),
+                  el("button", {
+                    class: "btn-primary btn-xs",
+                    type: "button",
+                    disabled: Boolean(yt.resolvingUrl),
+                    text: yt.resolvingUrl === v.url ? "..." : "▶ Listen",
+                    onclick: async () => {
+                      state.youtube.resolvingUrl = v.url;
+                      render();
+                      try {
+                        const res = await api(`/app/api/youtube/resolve${phoneQuery()}`, { method: "POST", body: { url: v.url, title: v.title } });
+                        stopPreviewAudio();
+                        state.youtube.playingVideo = { title: res.title, streamUrl: res.streamUrl };
+                        showToast(`Streaming: ${res.title}`);
+                      } catch (err) { showToast(err.message); }
+                      finally {
+                        state.youtube.resolvingUrl = null;
+                        render();
+                      }
+                    }
+                  })
+                ]))))
+      ]));
     }
   }
 
@@ -2247,13 +2700,21 @@ audio.preview-audio {
           render();
         }
       });
+      audioEl.addEventListener("ended", () => {
+        if ((sc.queue || []).length > 0) {
+          playNextQueuedTrack();
+        }
+      });
       root.appendChild(el("div", { class: "card hud-corners" }, [
-        el("div", { class: "row-between" }, [
+        el("div", { class: "row-between wrap" }, [
           el("div", { class: "row" }, [
             el("span", { class: "eq" }, [el("i"), el("i"), el("i"), el("i")]),
-            el("span", { class: "hud-kicker", text: "Now Streaming" })
+            el("span", { class: "hud-kicker", text: (sc.queue || []).length > 0 ? `Queue ${sc.queueIndex + 1}/${sc.queue.length}` : "Now Streaming" })
           ]),
-          el("button", { class: "btn-ghost btn-xs", type: "button", text: "Stop", onclick: () => { stopPreviewAudio(); render(); } })
+          el("div", { class: "row" }, [
+            ((sc.queue || []).length > 0 && sc.queueIndex + 1 < sc.queue.length) ? el("button", { class: "btn-ghost btn-xs", type: "button", text: "Next ▶", onclick: () => playNextQueuedTrack() }) : null,
+            el("button", { class: "btn-ghost btn-xs", type: "button", text: "Stop", onclick: () => { state.soundcloud.queue = []; stopPreviewAudio(); render(); } })
+          ])
         ]),
         el("div", { dir: "auto", style: "font-weight:700; font-size:14px;", text: pt.title }),
         el("div", { class: "row wrap" }, [
@@ -2896,34 +3357,102 @@ audio.preview-audio {
     }
     root.appendChild(listCard);
 
-    // Telephony Voice & AI Preferences
+    // Unified Telephony, System & AI Preferences (synced 1:1 with Phone Settings 0)
     const cfg = state.chat.settings || {};
+    const models = state.chat.availableModels?.length ? state.chat.availableModels : [
+      { id: "gemini-2.5-flash", name: "Gemini 2.5 Flash" },
+      { id: "gemini-3.8-flash", name: "Gemini 3.8 Flash" },
+      { id: "gemini-3.6-flash", name: "Gemini 3.6 Flash" },
+      { id: "gemini-3.5-flash-lite", name: "Gemini 3.5 Flash-Lite" },
+      { id: "gemini-3.1-flash-lite", name: "Gemini 3.1 Flash-Lite" },
+      { id: "gemini-2.5-flash-lite", name: "Gemini 2.5 Flash-Lite" },
+      { id: "gemini-flash-latest", name: "Gemini Flash (Latest)" }
+    ];
     const enVoices = Object.entries(state.chat.voices?.ENGLISH || { Jenny: "en-US-JennyNeural", Christopher: "en-US-ChristopherNeural", Guy: "en-US-GuyNeural" });
     const heVoices = Object.entries(state.chat.voices?.HEBREW || { Hila: "he-IL-HilaNeural", Avri: "he-IL-AvriNeural" });
 
+    const langPrefSel = el("select", { class: "compact" }, [
+      el("option", { value: "en", text: "Language: English", selected: (cfg.language || "en") !== "he" }),
+      el("option", { value: "he", text: "שפה: עברית (Hebrew)", selected: cfg.language === "he" })
+    ]);
+    const modelPrefSel = el("select", { class: "compact" }, models.map(m => el("option", { value: m.id, text: `Model: ${(m.name || m.id).replace("Gemini ", "")}`, selected: (cfg.model || "gemini-2.5-flash") === m.id })));
+    const personaPrefSel = el("select", { class: "compact" }, [
+      el("option", { value: "default", text: "Persona: Default", selected: (cfg.system_prompt_preset || "default") === "default" }),
+      el("option", { value: "tutor", text: "Persona: Tutor", selected: cfg.system_prompt_preset === "tutor" }),
+      el("option", { value: "brief", text: "Persona: Brief", selected: cfg.system_prompt_preset === "brief" })
+    ]);
     const enSel = el("select", { class: "compact" }, enVoices.map(([lbl, val]) => el("option", { value: val, text: `EN Voice: ${lbl}`, selected: (cfg.english_voice || "en-US-JennyNeural") === val })));
     const heSel = el("select", { class: "compact" }, heVoices.map(([lbl, val]) => el("option", { value: val, text: `HE Voice: ${lbl}`, selected: (cfg.hebrew_voice || "he-IL-HilaNeural") === val })));
     const ttsSpdSel = el("select", { class: "compact" }, ["-20%", "-10%", "+0%", "+10%", "+20%", "+30%"].map(r => el("option", { value: r, text: `TTS Speed: ${r}`, selected: (cfg.tts_speed || "+0%") === r })));
+    const podSpdSel = el("select", { class: "compact" }, [1, 1.25, 1.5, 2].map(r => el("option", { value: String(r), text: `Podcast Speed: ${r}x`, selected: Number(cfg.podcast_speed || 1) === r })));
+    const searchPrefSel = el("select", { class: "compact" }, [
+      el("option", { value: "on", text: "Google Search: On", selected: cfg.web_search !== "off" }),
+      el("option", { value: "off", text: "Google Search: Off", selected: cfg.web_search === "off" })
+    ]);
+    const musicEngSel = el("select", { class: "compact" }, [
+      el("option", { value: "scsearch6:", text: "Music Engine: SoundCloud", selected: !String(cfg.search_engine || "").startsWith("ytsearch") }),
+      el("option", { value: "ytsearch1:", text: "Music Engine: YouTube", selected: String(cfg.search_engine || "").startsWith("ytsearch") })
+    ]);
+    const whatsNewToggle = el("input", {
+      type: "checkbox",
+      checked: cfg.whats_new_enabled !== false && state.status?.whatsNewEnabled !== false
+    });
+    const hideMenu7Toggle = el("input", {
+      type: "checkbox",
+      checked: Boolean(cfg.hide_albums_menu)
+    });
 
     const savePrefs = async (patch) => {
       try {
         const res = await api(`/app/api/settings/ai${phoneQuery()}`, { method: "PATCH", body: patch });
         state.chat.settings = res.settings || {};
-        showToast("Voice & AI preferences saved");
+        if (typeof patch.whats_new_enabled === "boolean" && state.status) {
+          state.status.whatsNewEnabled = patch.whats_new_enabled;
+        }
+        showToast("Settings synced to phone & web");
+        render();
       } catch (err) { showToast(err.message); }
     };
+    langPrefSel.addEventListener("change", () => savePrefs({ language: langPrefSel.value }));
+    modelPrefSel.addEventListener("change", () => savePrefs({ model: modelPrefSel.value }));
+    personaPrefSel.addEventListener("change", () => savePrefs({ system_prompt_preset: personaPrefSel.value }));
     enSel.addEventListener("change", () => savePrefs({ english_voice: enSel.value }));
     heSel.addEventListener("change", () => savePrefs({ hebrew_voice: heSel.value }));
     ttsSpdSel.addEventListener("change", () => savePrefs({ tts_speed: ttsSpdSel.value }));
+    podSpdSel.addEventListener("change", () => savePrefs({ podcast_speed: Number(podSpdSel.value) }));
+    searchPrefSel.addEventListener("change", () => savePrefs({ web_search: searchPrefSel.value }));
+    musicEngSel.addEventListener("change", () => savePrefs({ search_engine: musicEngSel.value }));
+    whatsNewToggle.addEventListener("change", () => savePrefs({ whats_new_enabled: whatsNewToggle.checked }));
+    hideMenu7Toggle.addEventListener("change", () => savePrefs({ hide_albums_menu: hideMenu7Toggle.checked }));
 
     root.appendChild(el("div", { class: "card" }, [
       el("div", {}, [
-        el("div", { class: "hud-kicker", text: "Telephony Calibration" }),
-        el("h2", { class: "card-title", text: `Voice Preferences (${state.selectedPhone || ""})` })
+        el("div", { class: "hud-kicker", text: "Phone & Web Parity" }),
+        el("h2", { class: "card-title", text: `All System & AI Settings (${state.selectedPhone || ""})` })
       ]),
+      langPrefSel,
+      modelPrefSel,
+      personaPrefSel,
       enSel,
       heSel,
-      ttsSpdSel
+      ttsSpdSel,
+      podSpdSel,
+      searchPrefSel,
+      musicEngSel,
+      el("div", { class: "item-card row-between" }, [
+        el("div", {}, [
+          el("div", { style: "font-weight:700; font-size:13.5px;", text: `"What's New" Call Opener` }),
+          el("div", { class: "muted", style: "font-size:11.5px;", text: "Play latest news + Osim Historia on incoming call." })
+        ]),
+        el("label", { class: "switch" }, [whatsNewToggle, el("span", { class: "slider" })])
+      ]),
+      el("div", { class: "item-card row-between" }, [
+        el("div", {}, [
+          el("div", { style: "font-weight:700; font-size:13.5px;", text: "Hide Main Menu 7 (Featured Albums)" }),
+          el("div", { class: "muted", style: "font-size:11.5px;", text: "Removes 7 from the prompt and loops key 7 to Main Menu." })
+        ]),
+        el("label", { class: "switch" }, [hideMenu7Toggle, el("span", { class: "slider" })])
+      ])
     ]));
 
     // Admin Access Code Rotation
@@ -3035,6 +3564,23 @@ audio.preview-audio {
       showToast(err.message);
     }
   });
+
+  setInterval(async () => {
+    if (!state.me || state.tab !== "chat" || state.chat.sending || document.visibilityState !== "visible") return;
+    try {
+      const cRes = await api(`/app/api/chat${phoneQuery()}`);
+      const incoming = cRes.chat_history || [];
+      const current = state.chat.chat_history || [];
+      const changed = incoming.length !== current.length ||
+        (incoming.length > 0 && JSON.stringify(incoming[incoming.length - 1]) !== JSON.stringify(current[current.length - 1]));
+      if (changed && !state.chat.sending) {
+        state.chat.chat_history = incoming;
+        state.chat.last_conversation = cRes.last_conversation || state.chat.last_conversation;
+        state.chat.settings = cRes.settings || state.chat.settings;
+        render();
+      }
+    } catch {}
+  }, 12000);
 
   bootstrapSession();
 })();

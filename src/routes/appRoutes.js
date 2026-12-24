@@ -24,9 +24,13 @@ import {
     saveLikedSong,
     removeLikedSong,
     addToPlaylist,
+    createPlaylist,
     removeSongFromPlaylist,
     addCustomPodcast,
     removeCustomPodcast,
+    getYouTubeChannels,
+    addYouTubeChannel,
+    removeYouTubeChannel,
     savePodcastProgress,
     clearPodcastProgress,
     getProgressSeconds,
@@ -47,20 +51,26 @@ import {
     chatWithGemini,
     summarizeChatSoFar,
     getAvailableModels,
-    isValidModelId
+    isValidModelId,
+    getTransitDirectionsSteps
 } from "../services/gemini.js";
 import {
     PODCAST_CATALOG,
     getPodcastEpisodes,
     getPodcastEpisodesByFeedUrl,
     searchITunesPodcasts,
-    resolveDirectAudioUrl
+    resolveDirectAudioUrl,
+    searchYouTubeChannels,
+    getYouTubeChannelVideos
 } from "../services/podcasts.js";
 import {
     searchSoundCloudTracks,
     resolveSoundCloudAudio,
+    resolveYouTubeAudioStream,
     findVaultMatches
 } from "../services/music.js";
+import { getSpotifyTopHitsTracks, refreshSpotifyTopHits } from "../services/topHits.js";
+import { DJ_MOODS, buildMoodSet } from "./djRoutes.js";
 import { VOICES } from "../services/tts.js";
 import {
     appMiddleware,
@@ -520,7 +530,10 @@ router.post("/api/chat", appMiddleware, asyncHandler(async (req, res) => {
     if (message.length > 2000) {
         return res.status(400).json({ error: "Message exceeds 2000 character limit" });
     }
-    const result = await chatWithGemini(phone, message, null, { webMode: true });
+    const result = await chatWithGemini(phone, message, null, {
+        webMode: true,
+        searchMode: req.body?.searchMode
+    });
     const user = await getUser(phone);
     res.json({
         ...result,
@@ -528,6 +541,18 @@ router.post("/api/chat", appMiddleware, asyncHandler(async (req, res) => {
         chat_history: user.chat_history || [],
         last_conversation: buildLastConversation(user)
     });
+}));
+
+router.post("/api/transit", appMiddleware, asyncHandler(async (req, res) => {
+    const phone = resolveTargetPhone(req);
+    const query = String(req.body?.query || "").trim();
+    if (!query || query.length > 300) {
+        return res.status(400).json({ error: "Enter a valid transit or route query (1-300 chars)" });
+    }
+    const user = await getUser(phone);
+    const lang = user.settings?.language === "he" ? "he" : "en";
+    const steps = await getTransitDirectionsSteps(query, lang, user.settings?.model);
+    res.json({ query, lang, steps });
 }));
 
 router.post("/api/chat/save", appMiddleware, asyncHandler(async (req, res) => {
@@ -605,6 +630,14 @@ router.patch("/api/settings/ai", appMiddleware, asyncHandler(async (req, res) =>
         if ([1, 1.25, 1.5, 2].includes(spd)) patch.podcast_speed = spd;
     }
     if (b.web_search === "on" || b.web_search === "off") patch.web_search = b.web_search;
+    if (typeof b.hide_albums_menu === "boolean") patch.hide_albums_menu = b.hide_albums_menu;
+    if (typeof b.whats_new_enabled === "boolean") {
+        patch.whats_new_enabled = b.whats_new_enabled;
+        await setWhatsNewEnabled(b.whats_new_enabled);
+    }
+    if (b.search_engine === "scsearch6:" || b.search_engine === "ytsearch1:") {
+        patch.search_engine = b.search_engine;
+    }
     if (b.tts_speed && ["-20%", "-10%", "+0%", "+10%", "+20%", "+30%"].includes(b.tts_speed)) {
         patch.tts_speed = b.tts_speed;
     }
@@ -1135,6 +1168,14 @@ router.delete("/api/music/like", appMiddleware, asyncHandler(async (req, res) =>
     res.json({ ok: true, likes: user.likes || [] });
 }));
 
+router.post("/api/music/playlists/create", appMiddleware, asyncHandler(async (req, res) => {
+    const phone = resolveTargetPhone(req);
+    const clean = String(req.body?.name || "").trim().slice(0, 40);
+    if (!clean) return res.status(400).json({ error: "Missing playlist name" });
+    const user = await createPlaylist(phone, clean);
+    res.json({ ok: true, name: clean, playlists: user.playlists || {} });
+}));
+
 router.post("/api/music/playlist", appMiddleware, asyncHandler(async (req, res) => {
     const phone = resolveTargetPhone(req);
     const playlistName = String(req.body?.playlistName || "Favorites").trim();
@@ -1151,6 +1192,109 @@ router.delete("/api/music/playlist", appMiddleware, asyncHandler(async (req, res
     if (!playlistName || !title) return res.status(400).json({ error: "Missing playlistName or title" });
     const user = await removeSongFromPlaylist(phone, playlistName, title);
     res.json({ ok: true, playlists: user.playlists || {} });
+}));
+
+// Auto-Updating Spotify Top Hits
+router.get("/api/music/top-hits", appMiddleware, asyncHandler(async (req, res) => {
+    const data = await getSpotifyTopHitsTracks();
+    res.json(data);
+}));
+
+router.post("/api/music/top-hits/refresh", appMiddleware, asyncHandler(async (req, res) => {
+    const data = await refreshSpotifyTopHits(true);
+    res.json({ ok: true, ...data });
+}));
+
+// AI DJ by Mood (shares DJ_MOODS & buildMoodSet with Phone Menu 6)
+router.get("/api/music/dj", appMiddleware, (req, res) => {
+    const moods = Object.entries(DJ_MOODS).map(([key, m]) => ({
+        key,
+        id: m.id,
+        en: m.en,
+        he: m.he
+    }));
+    res.json({ moods });
+});
+
+router.post("/api/music/dj", appMiddleware, asyncHandler(async (req, res) => {
+    const phone = resolveTargetPhone(req);
+    let key = String(req.body?.moodKey || "").trim();
+    const keys = Object.keys(DJ_MOODS);
+    if (key === "9" || key === "surprise" || !DJ_MOODS[key]) {
+        key = keys[Math.floor(Math.random() * keys.length)];
+    }
+    const exclude = Array.isArray(req.body?.exclude) ? req.body.exclude.map(String).slice(0, 40) : [];
+    const user = await getUser(phone);
+    const songs = await buildMoodSet(key, exclude, user.settings?.model);
+    const m = DJ_MOODS[key];
+    res.json({
+        moodKey: key,
+        mood: { id: m.id, en: m.en, he: m.he },
+        songs
+    });
+}));
+
+// Audio YouTube Channels (shares subscriptions with Phone /youtube/menu)
+function isAllowedYouTubeVideoUrl(raw) {
+    if (!isSafeExternalUrl(raw)) return false;
+    try {
+        const host = new URL(raw).hostname.toLowerCase();
+        return host === "youtube.com" || host === "www.youtube.com" || host === "m.youtube.com" || host === "youtu.be";
+    } catch (_) {
+        return false;
+    }
+}
+
+router.get("/api/youtube/channels", appMiddleware, asyncHandler(async (req, res) => {
+    const phone = resolveTargetPhone(req);
+    const channels = await getYouTubeChannels(phone);
+    res.json({ channels });
+}));
+
+router.get("/api/youtube/search", appMiddleware, asyncHandler(async (req, res) => {
+    const q = String(req.query?.q || "").trim();
+    if (!q) return res.status(400).json({ error: "Missing search query" });
+    const results = await searchYouTubeChannels(q);
+    res.json({ query: q, results });
+}));
+
+router.post("/api/youtube/subscribe", appMiddleware, asyncHandler(async (req, res) => {
+    const phone = resolveTargetPhone(req);
+    const channelId = String(req.body?.channelId || "").trim();
+    const title = String(req.body?.title || "YouTube Channel").trim();
+    if (!channelId) return res.status(400).json({ error: "Missing channelId" });
+    const user = await addYouTubeChannel(phone, { channelId, title });
+    res.json({ ok: true, channels: user?.youtube_channels || [] });
+}));
+
+router.delete("/api/youtube/subscribe", appMiddleware, asyncHandler(async (req, res) => {
+    const phone = resolveTargetPhone(req);
+    const index = Number(req.body?.index ?? req.query?.index ?? -1);
+    const user = await removeYouTubeChannel(phone, index);
+    res.json({ ok: true, channels: user?.youtube_channels || [] });
+}));
+
+router.get("/api/youtube/videos", appMiddleware, asyncHandler(async (req, res) => {
+    const channelId = String(req.query?.channelId || "").trim();
+    if (!channelId) return res.status(400).json({ error: "Missing channelId" });
+    const videos = await getYouTubeChannelVideos(channelId);
+    res.json({ channelId, videos });
+}));
+
+router.post("/api/youtube/resolve", appMiddleware, asyncHandler(async (req, res) => {
+    const phone = resolveTargetPhone(req);
+    const rawUrl = String(req.body?.url || "").trim();
+    const title = String(req.body?.title || "YouTube Audio").trim();
+    if (!isAllowedYouTubeVideoUrl(rawUrl)) {
+        return res.status(400).json({ error: "Only valid YouTube URLs are allowed" });
+    }
+    const audioUrl = await resolveYouTubeAudioStream(rawUrl);
+    if (!audioUrl || !isSafeExternalUrl(audioUrl)) {
+        return res.status(502).json({ error: "Could not resolve YouTube audio stream right now" });
+    }
+    await saveMusicHistory(phone, title);
+    const token = issueProxyStreamToken(audioUrl);
+    res.json({ ok: true, title, streamUrl: `/app/api/music/proxy-stream/${token}` });
 }));
 
 // Router-scoped JSON error handler (prevents leaking into Twilio TwiML error handler)

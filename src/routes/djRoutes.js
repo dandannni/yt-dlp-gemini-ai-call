@@ -124,7 +124,7 @@ function withTimeout(promise, ms) {
 /**
  * Returns a fresh set of songs for the mood, skipping anything already played this call.
  */
-async function buildMoodSet(moodKey, played = [], model) {
+export async function buildMoodSet(moodKey, played = [], model) {
     const mood = DJ_MOODS[moodKey];
     const playedSet = new Set(played.map(s => s.toLowerCase()));
     const fresh = list => list.filter(s => !playedSet.has(s.toLowerCase()));

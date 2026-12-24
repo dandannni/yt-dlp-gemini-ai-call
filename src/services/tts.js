@@ -317,12 +317,14 @@ export async function warmupStaticPrompts() {
     console.log("[TTS] ⚡ Warming up static prompt audio cache with pure Node Edge TTS...");
     const englishPrompts = [
         "Welcome to Voice OS. Press 1 for AI Assistant, 2 for Music, 3 for Podcasts, 4 for News, 6 for AI DJ by mood, 7 for Featured Albums, 0 for Settings, or Pound anytime for voice commands.",
+        "Welcome to Voice OS. Press 1 for AI Assistant, 2 for Music, 3 for Podcasts, 4 for News, 6 for AI DJ by mood, 0 for Settings, or Pound anytime for voice commands.",
         "Speak your command after the beep, then press pound.",
         "AI DJ. What's your mood? Press 1 for happy, 2 for chill, 3 for energetic workout, 4 for romantic, 5 for sad and emotional, 6 for focus, 7 for party and dance, 8 for Israeli hits, 9 to surprise me, or Star for main menu. While playing, press 9 to skip a song.",
         "Featured Albums. Press 1 for Dua Lipa, 2 for Taylor Swift, 3 for Valhalla Calling, 4 for Alan Walker, 5 for Spotify Top Hits, 6 for Imagine Dragons, 7 for Ariana Grande, 8 for EDM and Pop Anthems, Star for main menu.",
         "Music Menu. Press 1 to search for a song, 2 for history, 3 for saved songs, 4 for playlists, 5 for search settings, Star for main menu.",
         "AI Assistant. Press 1 for a new chat, 2 to continue recent chat, 3 for saved chats, 4 for settings, 5 for live real-time call, Star for main menu.",
-        "Settings: Press 1 for English voice, 2 for AI model, 3 for persona style, 4 for speech speed, 5 to change language, 6 for Hebrew voice, Star to return.",
+        "Settings. 1 English voice, 2 AI model, 3 persona style, 4 speech speed, 5 language, 6 Hebrew voice, 7 podcast speed, 8 Google search on or off, 9 for more system options including Menu 7 and music engine, 0 to hear your current settings, Star to return.",
+        "More options. 1 to toggle the what's new call opener, 2 to hide or show Menu 7 Featured Albums, 3 to switch music search between SoundCloud and YouTube, Star to go back.",
         "Podcasts. Press 1 for Osim Historia, 2 for Bizman Sheavadtem, 3 for Ehad Bayom, 4 for Osim Technologia, 5 for Hateshuva, 6 for Waveform MKBHD, 7 for saved shows, 8 to add a podcast, 9 for YouTube channels, 0 to resume, or Star for menu.",
         "News Desk. Press 1 for Ynet Breaking, 2 for Tech News, 3 for Sports, 4 for World News, 5 for an AI 60-second summary, Star for main menu.",
         "Save menu. Press 1 for Favorites, 2 for Workout, 3 for Chill, 4 for Driving, Star to cancel.",
@@ -341,12 +343,14 @@ export async function warmupStaticPrompts() {
 
     const hebrewPrompts = [
         "שלום. 1 לשיחה עם בינה מלאכותית, 2 למוזיקה, 3 לפודקאסטים, 4 לחדשות, 6 לדי ג'יי חכם לפי מצב רוח, 7 לאלבומים ולהיטים מובילים, 0 להגדרות, או סולמית בכל שלב לפקודה קולית.",
+        "שלום. 1 לשיחה עם בינה מלאכותית, 2 למוזיקה, 3 לפודקאסטים, 4 לחדשות, 6 לדי ג'יי חכם לפי מצב רוח, 0 להגדרות, או סולמית בכל שלב לפקודה קולית.",
         "אמור את הבקשה שלך לאחר הצפצוף, ולחץ סולמית.",
         "די ג'יי חכם. מה מצב הרוח? 1 לשמח, 2 לרגוע, 3 לאנרגטי לאימון, 4 לרומנטי, 5 לעצוב ומרגש, 6 לריכוז, 7 למסיבה, 8 ללהיטים ישראליים, 9 להפתעה, או כוכבית לתפריט הראשי. בזמן ההשמעה, 9 מדלג לשיר הבא.",
         "אלבומים ולהיטים מובילים: 1 לדואה ליפה, 2 לטיילור סוויפט, 3 לואלהאלה קולינג, 4 לאלן ווקר, 5 ללהיטי ספוטיפיי, 6 לאימג'ין דראגונס, 7 לאריאנה גרנדה, 8 ללהיטי דאנס ופופ, כוכבית לתפריט הראשי.",
         "מוזיקה: 1 לחיפוש שיר, 2 להיסטוריה, 3 לשירים שמורים, 4 לפלייליסטים, 5 להגדרות, כוכבית לתפריט הראשי.",
         "שיחה עם בינה מלאכותית: 1 לשיחה חדשה, 2 להמשך שיחה מהיסטוריה, 3 לשיחות שמורות, 4 להגדרות, 5 לשיחה חיה בזמן אמת, כוכבית לתפריט הראשי.",
-        "הגדרות: 1 לקול בעברית, 2 לבחירת מודל בינה מלאכותית, 3 לסגנון שיחה, 4 לקצב דיבור, 5 להחלפת שפה, 6 לקול באנגלית, כוכבית לחזרה.",
+        "הגדרות. 1 קול בעברית, 2 מודל בינה מלאכותית, 3 סגנון שיחה, 4 קצב דיבור, 5 שפה, 6 קול באנגלית, 7 מהירות פודקאסטים, 8 חיפוש גוגל פועל או כבוי, 9 לאפשרויות נוספות כולל תפריט 7 ומנוע מוזיקה, 0 לשמיעת ההגדרות הנוכחיות, כוכבית לחזרה.",
+        "אפשרויות נוספות. 1 להפעלה או כיבוי של הודעת מה חדש, 2 להסתרה או הצגה של תפריט 7 אלבומים מובילים, 3 להחלפת מנוע המוזיקה בין סאונדקלאוד ליוטיוב, כוכבית לחזרה.",
         "פודקאסטים: 1 לעושים היסטוריה, 2 לבזמן שעבדתם, 3 לאחד ביום, 4 לעושים טכנולוגיה, 5 לתשובה, 6 לפודקאסט מרקז בראונלי, 7 לתוכניות שמורות, 8 להוספת פודקאסט, 9 לערוצי יוטיוב, או כוכבית לתפריט הראשי.",
         "חדשות: 1 למבזקי וויינט, 2 לטכנולוגיה וגיקטיים, 3 לספורט, 4 לחדשות עולם, 5 לסיכום חדשות מהיר של בינה מלאכותית, כוכבית לתפריט הראשי.",
         "תפריט שמירה. לחץ 1 למועדפים, 2 לאימון, 3 לצ'יל, 4 לנסיעה, כוכבית לביטול.",

@@ -425,6 +425,7 @@ async function runWithKeyAndModelFallback({
     tag = "Gemini",
     modelOrder = null,
     timeoutSkipsModel = false,
+    onBeforePlainFallback = null,
     attemptFn
 }) {
     const keys = CONFIG.GEMINI_KEYS;
@@ -551,6 +552,9 @@ async function runWithKeyAndModelFallback({
             const hit = await tryModelOnKeys(modelName, true, searchDeadline);
             if (hit) return hit;
         }
+        if (typeof onBeforePlainFallback === "function" && Date.now() < deadline) {
+            await onBeforePlainFallback().catch(() => {});
+        }
     }
 
     // Phase 2: plain generation across the fallback models
@@ -614,6 +618,92 @@ export function currentDateContext(lang = "en", now = new Date()) {
 }
 
 const SEARCH_GUIDANCE = `You have live Google Search. For anything that can change over time (news, weather, prices, scores, schedules, releases, who holds a role, opening hours, "latest" or "today" questions), search first and answer from the results. Never say your knowledge has a cutoff; check instead.`;
+
+/**
+ * Free, zero-key web search fallback (DuckDuckGo Instant Answer + Google News RSS + Wikipedia)
+ * Used when Gemini native Google Search grounding hits free-tier limits or quota errors.
+ */
+export async function searchFreeWebFallback(query, lang = "en", timeoutMs = 3200) {
+    const cleanQ = String(query || "").trim();
+    if (!cleanQ) return { contextText: "", sources: [] };
+
+    const sources = [];
+    const snippets = [];
+    const seen = new Set();
+    const pushSource = (title, uri, snippet = "") => {
+        const u = String(uri || "").trim();
+        const t = String(title || u).trim();
+        if (u && !seen.has(u) && sources.length < 5) {
+            seen.add(u);
+            sources.push({ title: t.slice(0, 100), uri: u });
+        }
+        const s = String(snippet || t).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+        if (s && snippets.length < 6) {
+            snippets.push(`- ${s.slice(0, 320)}`);
+        }
+    };
+
+    const hl = lang === "he" ? "he" : "en-US";
+    const gl = lang === "he" ? "IL" : "US";
+    const ceid = lang === "he" ? "IL:he" : "US:en";
+    const ddgUrl = `https://api.duckduckgo.com/?q=${encodeURIComponent(cleanQ)}&format=json&no_html=1&skip_disambig=1`;
+    const gNewsUrl = `https://news.google.com/rss/search?q=${encodeURIComponent(cleanQ)}&hl=${hl}&gl=${gl}&ceid=${ceid}`;
+    const wikiHost = lang === "he" ? "he.wikipedia.org" : "en.wikipedia.org";
+    const wikiUrl = `https://${wikiHost}/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(cleanQ)}&srlimit=3&format=json&origin=*`;
+
+    const [ddgRes, newsRes, wikiRes] = await Promise.allSettled([
+        fetch(ddgUrl, { signal: AbortSignal.timeout(timeoutMs), headers: { Accept: "application/json" } }),
+        fetch(gNewsUrl, { signal: AbortSignal.timeout(timeoutMs), headers: { Accept: "application/rss+xml, application/xml, text/xml" } }),
+        fetch(wikiUrl, { signal: AbortSignal.timeout(timeoutMs), headers: { Accept: "application/json" } })
+    ]);
+
+    if (ddgRes.status === "fulfilled" && ddgRes.value?.ok) {
+        try {
+            const ddg = await ddgRes.value.json();
+            if (ddg?.AbstractText) {
+                pushSource(ddg.Heading || cleanQ, ddg.AbstractURL || "https://duckduckgo.com", ddg.AbstractText);
+            }
+            if (ddg?.Answer) {
+                snippets.unshift(`- ${String(ddg.Answer).slice(0, 320)}`);
+            }
+            for (const rt of (ddg?.RelatedTopics || []).slice(0, 3)) {
+                if (rt?.Text && rt?.FirstURL) pushSource(rt.Text.slice(0, 80), rt.FirstURL, rt.Text);
+            }
+        } catch (_) {}
+    }
+
+    if (newsRes.status === "fulfilled" && newsRes.value?.ok) {
+        try {
+            const xml = await newsRes.value.text();
+            const items = [...xml.matchAll(/<item>[\s\S]*?<title>(?:<!\[CDATA\[)?([\s\S]*?)(?:\]\]>)?<\/title>[\s\S]*?<link>([\s\S]*?)<\/link>(?:[\s\S]*?<pubDate>([\s\S]*?)<\/pubDate>)?[\s\S]*?<\/item>/gi)];
+            for (const m of items.slice(0, 4)) {
+                const title = String(m[1] || "").replace(/&amp;/g, "&").replace(/&quot;/g, '"').trim();
+                const link = String(m[2] || "").trim();
+                const pub = String(m[3] || "").trim();
+                if (title) pushSource(title, link, `${title}${pub ? ` (${pub})` : ""}`);
+            }
+        } catch (_) {}
+    }
+
+    if (wikiRes.status === "fulfilled" && wikiRes.value?.ok && snippets.length < 3) {
+        try {
+            const wiki = await wikiRes.value.json();
+            for (const item of wiki?.query?.search || []) {
+                const title = item?.title || "";
+                if (!title) continue;
+                const url = `https://${wikiHost}/wiki/${encodeURIComponent(title.replace(/\s+/g, "_"))}`;
+                pushSource(`Wikipedia: ${title}`, url, `${title}: ${item.snippet || ""}`);
+            }
+        } catch (_) {}
+    }
+
+    if (snippets.length === 0) return { contextText: "", sources: [] };
+    const dateHdr = currentDateContext("en");
+    return {
+        contextText: `[LIVE WEB SEARCH RESULTS (${dateHdr}) — Use these facts as current truth]:\n${snippets.join("\n")}`,
+        sources
+    };
+}
 
 // ==============================================================================
 // Twilio Audio Downloader & Gemini Text Extraction Helpers
@@ -810,9 +900,13 @@ export async function chatWithGemini(phone, userInputText, customHistory = null,
     const isEn = user.settings?.language !== "he";
     const presetKey = user.settings?.system_prompt_preset || "default";
     const basePrompt = SYSTEM_PRESETS[presetKey] || SYSTEM_PRESETS.default;
-    const searchEnabled = !options.disableSearch && user.settings?.web_search !== "off";
+    const searchMode = ["auto", "force", "off"].includes(options.searchMode) ? options.searchMode : "auto";
+    const searchEnabled = !options.disableSearch && (searchMode === "force" || (searchMode !== "off" && user.settings?.web_search !== "off"));
     const promptParts = [basePrompt, currentDateContext("en")];
     if (searchEnabled) promptParts.push(SEARCH_GUIDANCE);
+    if (searchMode === "force") {
+        promptParts.push("CRITICAL: The user explicitly requested live web search for this turn. Search and verify up-to-date facts before answering.");
+    }
     if (options.webMode) {
         promptParts.push("You are currently responding in the Voice OS visual mobile chat UI, so clear short paragraphs or crisp readable bullets are welcome while staying concise and accurate.");
     }
@@ -824,7 +918,7 @@ export async function chatWithGemini(phone, userInputText, customHistory = null,
             ? "No GEMINI_API_KEY configured on the server yet."
             : "לא הוגדר מפתח GEMINI_API_KEY בשרת.";
         return options.webMode
-            ? { reply: noKeyMsg, model: preferredModel, preset: presetKey, keyUsed: null, groundingSources: [], error: true, errorDetail: "Missing GEMINI_API_KEY" }
+            ? { reply: noKeyMsg, model: preferredModel, preset: presetKey, keyUsed: null, groundingSources: [], searchUsed: "none", error: true, errorDetail: "Missing GEMINI_API_KEY" }
             : noKeyMsg;
     }
 
@@ -837,7 +931,19 @@ export async function chatWithGemini(phone, userInputText, customHistory = null,
         await saveChatHistory(phone, "user", userInputText);
     }
 
-    console.log(`[Gemini] 💬 Chatting with model "${preferredModel}" across ${CONFIG.GEMINI_KEYS.length} keys (history turns=${prevTurns.length})...`);
+    console.log(`[Gemini] 💬 Chatting with model "${preferredModel}" across ${CONFIG.GEMINI_KEYS.length} keys (history turns=${prevTurns.length}, searchMode=${searchMode})...`);
+
+    const webFallbackData = { contextText: "", sources: [], prepared: false };
+    const prepareWebFallback = async () => {
+        if (!searchEnabled || webFallbackData.prepared) return;
+        webFallbackData.prepared = true;
+        const fb = await searchFreeWebFallback(userInputText, isEn ? "en" : "he").catch(() => ({ contextText: "", sources: [] }));
+        webFallbackData.contextText = fb.contextText || "";
+        webFallbackData.sources = fb.sources || [];
+        if (webFallbackData.contextText) {
+            console.log(`[Gemini] 🌐 Free Web Fallback injected ${webFallbackData.sources.length} sources for Phase 2`);
+        }
+    };
 
     const sendChatTurn = async ({ genAI, modelName, useSearch, inlineSystemPrompt = false }) => {
         const modelCfg = { model: modelName };
@@ -846,9 +952,12 @@ export async function chatWithGemini(phone, userInputText, customHistory = null,
 
         const model = genAI.getGenerativeModel(modelCfg, { apiVersion: "v1beta" });
         const chat = model.startChat({ history: prevTurns });
+        const webContextBlock = (!useSearch && webFallbackData.contextText)
+            ? `\n\n${webFallbackData.contextText}`
+            : "";
         const outboundText = inlineSystemPrompt
-            ? `[System Instructions: ${systemPrompt}]\n\nUser: ${userInputText}`
-            : userInputText;
+            ? `[System Instructions: ${systemPrompt}]\n\nUser: ${userInputText}${webContextBlock}`
+            : `${userInputText}${webContextBlock}`;
 
         const result = await chat.sendMessage(outboundText);
         const rawReply = extractGeminiResponseText(result);
@@ -873,7 +982,13 @@ export async function chatWithGemini(phone, userInputText, customHistory = null,
                 if (groundingSources.length >= 5) break;
             }
         }
-        return { replyText, groundingSources, searchQueries };
+        if (!useSearch && webFallbackData.sources.length > 0 && groundingSources.length === 0) {
+            groundingSources.push(...webFallbackData.sources);
+        }
+        const searchUsed = useSearch
+            ? "google_search"
+            : (webFallbackData.contextText ? "web_fallback" : "none");
+        return { replyText, groundingSources, searchQueries, searchUsed };
     };
 
     const res = await runWithKeyAndModelFallback({
@@ -884,6 +999,7 @@ export async function chatWithGemini(phone, userInputText, customHistory = null,
         timeoutMs: 12000,
         totalBudgetMs: 26000,
         tag: "Chat",
+        onBeforePlainFallback: searchEnabled ? prepareWebFallback : null,
         attemptFn: async ({ genAI, modelName, keyIdx, useSearch }) => {
             try {
                 const payload = await sendChatTurn({
@@ -894,7 +1010,7 @@ export async function chatWithGemini(phone, userInputText, customHistory = null,
                 });
                 const searchNote = useSearch
                     ? (payload.searchQueries.length ? `searched: ${payload.searchQueries.slice(0, 3).join(" | ")}` : "search on, not needed")
-                    : "no search";
+                    : (payload.searchUsed === "web_fallback" ? "web fallback" : "no search");
                 console.log(`[Gemini] ✅ Reply generated from Key #${keyIdx + 1} (${modelName}, ${searchNote}) (${payload.replyText.length} chars)`);
                 return payload;
             } catch (err) {
@@ -914,7 +1030,7 @@ export async function chatWithGemini(phone, userInputText, customHistory = null,
     });
 
     if (res.ok) {
-        const { replyText, groundingSources, searchQueries } = res.value;
+        const { replyText, groundingSources, searchQueries, searchUsed } = res.value;
         if (options.webMode) {
             await saveChatHistory(phone, "user", userInputText);
         }
@@ -926,7 +1042,8 @@ export async function chatWithGemini(phone, userInputText, customHistory = null,
                 preset: presetKey,
                 keyUsed: res.keyIdx + 1,
                 groundingSources,
-                searched: Boolean(res.useSearch && searchQueries?.length),
+                searched: Boolean((res.useSearch && searchQueries?.length) || searchUsed === "web_fallback"),
+                searchUsed: searchUsed || "none",
                 searchEnabled,
                 error: false
             };
@@ -949,6 +1066,7 @@ export async function chatWithGemini(phone, userInputText, customHistory = null,
             preset: presetKey,
             keyUsed: null,
             groundingSources: [],
+            searchUsed: "none",
             error: true,
             errorDetail: res.errorDetail
         };
@@ -1010,17 +1128,27 @@ export async function summarizeNewsBriefing(headlinesText, lang = "en", preferre
     return res.ok ? res.value : (isEn ? "Could not generate the news summary right now." : "לא הצלחתי להכין סיכום חדשות כרגע.");
 }
 
-async function runGeminiSingleTurn(prompt, preferredModel = "gemini-2.5-flash", useSearch = false) {
+async function runGeminiSingleTurn(prompt, preferredModel = "gemini-2.5-flash", useSearch = false, searchFallbackQuery = "") {
     if (useSearch) prompt = `${currentDateContext("en")}\n${prompt}`;
+    let fallbackSnippet = "";
+    const prepareFallback = async () => {
+        if (!useSearch || !searchFallbackQuery) return;
+        const fb = await searchFreeWebFallback(searchFallbackQuery, "en").catch(() => ({ contextText: "" }));
+        fallbackSnippet = fb.contextText || "";
+    };
     const res = await runWithKeyAndModelFallback({
         preferredModel,
         allowSearch: useSearch,
         tag: useSearch ? "SingleSearch" : "SingleTurn",
+        onBeforePlainFallback: useSearch ? prepareFallback : null,
         attemptFn: async ({ genAI, modelName, useSearch: passSearch }) => {
             const cfg = { model: modelName };
             if (passSearch) cfg.tools = [{ googleSearch: {} }];
             const model = genAI.getGenerativeModel(cfg, { apiVersion: "v1beta" });
-            const result = await model.generateContent(prompt);
+            const effectivePrompt = (!passSearch && fallbackSnippet)
+                ? `${fallbackSnippet}\n\n${prompt}`
+                : prompt;
+            const result = await model.generateContent(effectivePrompt);
             return extractGeminiResponseText(result) || null;
         }
     });
@@ -1089,7 +1217,7 @@ Return strictly a JSON array of 3 to 6 short, clear spoken steps (1-2 sentences 
         : `ענה בעברית על בקשת התחבורה או הניווט הזו באמצעות חיפוש עדכני: "${query}".
 החזר אך ורק מערך JSON של 3 עד 6 צעדים קצרים וברורים לדיבור טלפוני (משפט אחד או שניים לצעד, כולל זמנים/קווים/רציפים אם רלוונטי, ללא כוכביות או קישורים).`;
 
-    const raw = await runGeminiSingleTurn(prompt, preferredModel, true);
+    const raw = await runGeminiSingleTurn(prompt, preferredModel, true, query);
     if (!raw) {
         return [isEn ? "Could not find transit directions right now." : "לא הצלחתי למצוא מסלול כרגע."];
     }

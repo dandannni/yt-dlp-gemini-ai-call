@@ -34,15 +34,24 @@ router.all("/twiml", async (req, res) => {
 
     console.log(`[Menu] 📞 [Call: ${req.body.CallSid}] Main menu presented to ${caller} (Language: ${user.settings?.language || "en"})`);
 
+    const hideAlbums = Boolean(user.settings?.hide_albums_menu);
     const whatsNewActive = isWhatsNewEnabled() && user.settings?.whats_new_enabled !== false;
     const whatsNew = whatsNewActive ? await getWhatsNewSegments(req.body.CallSid, user, isEn) : [];
     const menuPrompt = whatsNew.length > 0
         ? (isEn
-            ? "Press 1 for AI Assistant, 2 for Music, 3 for Podcasts, 4 for News, 6 for AI DJ by mood, 7 for Featured Albums, 0 for Settings, or Pound anytime for voice commands."
-            : "לחץ 1 לבינה מלאכותית, 2 למוזיקה, 3 לפודקאסטים, 4 לחדשות, 6 לדי ג'יי חכם לפי מצב רוח, 7 לאלבומים מובילים, 0 להגדרות, או סולמית בכל שלב לפקודה קולית.")
+            ? (hideAlbums
+                ? "Press 1 for AI Assistant, 2 for Music, 3 for Podcasts, 4 for News, 6 for AI DJ by mood, 0 for Settings, or Pound anytime for voice commands."
+                : "Press 1 for AI Assistant, 2 for Music, 3 for Podcasts, 4 for News, 6 for AI DJ by mood, 7 for Featured Albums, 0 for Settings, or Pound anytime for voice commands.")
+            : (hideAlbums
+                ? "לחץ 1 לבינה מלאכותית, 2 למוזיקה, 3 לפודקאסטים, 4 לחדשות, 6 לדי ג'יי חכם לפי מצב רוח, 0 להגדרות, או סולמית בכל שלב לפקודה קולית."
+                : "לחץ 1 לבינה מלאכותית, 2 למוזיקה, 3 לפודקאסטים, 4 לחדשות, 6 לדי ג'יי חכם לפי מצב רוח, 7 לאלבומים מובילים, 0 להגדרות, או סולמית בכל שלב לפקודה קולית."))
         : (isEn
-            ? "Welcome to Voice OS. Press 1 for AI Assistant, 2 for Music, 3 for Podcasts, 4 for News, 6 for AI DJ by mood, 7 for Featured Albums, 0 for Settings, or Pound anytime for voice commands."
-            : "שלום. 1 לשיחה עם בינה מלאכותית, 2 למוזיקה, 3 לפודקאסטים, 4 לחדשות, 6 לדי ג'יי חכם לפי מצב רוח, 7 לאלבומים ולהיטים מובילים, 0 להגדרות, או סולמית בכל שלב לפקודה קולית.");
+            ? (hideAlbums
+                ? "Welcome to Voice OS. Press 1 for AI Assistant, 2 for Music, 3 for Podcasts, 4 for News, 6 for AI DJ by mood, 0 for Settings, or Pound anytime for voice commands."
+                : "Welcome to Voice OS. Press 1 for AI Assistant, 2 for Music, 3 for Podcasts, 4 for News, 6 for AI DJ by mood, 7 for Featured Albums, 0 for Settings, or Pound anytime for voice commands.")
+            : (hideAlbums
+                ? "שלום. 1 לשיחה עם בינה מלאכותית, 2 למוזיקה, 3 לפודקאסטים, 4 לחדשות, 6 לדי ג'יי חכם לפי מצב רוח, 0 להגדרות, או סולמית בכל שלב לפקודה קולית."
+                : "שלום. 1 לשיחה עם בינה מלאכותית, 2 למוזיקה, 3 לפודקאסטים, 4 לחדשות, 6 לדי ג'יי חכם לפי מצב רוח, 7 לאלבומים ולהיטים מובילים, 0 להגדרות, או סולמית בכל שלב לפקודה קולית."));
 
     const segments = [
         ...whatsNew,
@@ -98,9 +107,15 @@ router.all("/main-menu-router", async (req, res) => {
         case "6":
             r.redirect(`${CONFIG.BASE_URL}/dj/menu`);
             break;
-        case "7":
-            r.redirect(`${CONFIG.BASE_URL}/albums/menu`);
+        case "7": {
+            const user = req.body.From ? await getUser(req.body.From) : null;
+            if (user?.settings?.hide_albums_menu) {
+                r.redirect(`${CONFIG.BASE_URL}/twiml`);
+            } else {
+                r.redirect(`${CONFIG.BASE_URL}/albums/menu`);
+            }
             break;
+        }
         case "9":
             r.redirect(`${CONFIG.BASE_URL}/resume`);
             break;

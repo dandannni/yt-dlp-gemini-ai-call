@@ -16,6 +16,7 @@ import { attachMediaStreamServer } from "./src/services/liveCall.js";
 import { warmupWhatsNew, clearCallWelcome } from "./src/services/whatsNew.js";
 import { recordFailure, trackOutboundBytes, getFailureSummary, metrics } from "./src/services/logger.js";
 import { startKeepAlive } from "./src/services/keepAlive.js";
+import { startTopHitsAutoUpdater } from "./src/services/topHits.js";
 
 // Core Services
 import {
@@ -70,14 +71,15 @@ app.use((req, res, next) => {
         console.log(`[HTTP] 🎵 ${req.method} ${req.path} | Call: ${callSid || "none"} | Range: ${req.headers.range || "full"}`);
     } else if (!isHealthPath && !isAppPath) {
         metrics.totalWebhookRequests++;
-        const caller = req.body?.From || req.query?.From || "web";
+        const rawCaller = req.body?.From || req.query?.From || "web";
+        const maskedCaller = rawCaller === "web" ? "web" : (String(rawCaller).length > 4 ? `***${String(rawCaller).slice(-4)}` : "***");
         const digits = req.body?.Digits !== undefined ? `[DTMF: "${req.body.Digits}"]` : "";
-        console.log(`[HTTP] 📲 ${req.method} ${req.originalUrl} | Call: ${callSid || "web"} | Caller: ${caller} ${digits}`);
+        console.log(`[HTTP] 📲 ${req.method} ${req.path} | Call: ${callSid || "web"} | Caller: ${maskedCaller} ${digits}`);
         if (req.query?.fallback) {
             metrics.twilioFallbackTriggers++;
             recordFailure("TWILIO_FALLBACK_HIT", "Twilio hit fallback URL because primary handler failed", {
                 callSid,
-                path: req.originalUrl,
+                path: req.path,
                 detail: `ErrorCode=${req.body?.ErrorCode || "?"} ErrorUrl=${req.body?.ErrorUrl || "?"}`
             });
         }
@@ -90,12 +92,12 @@ app.use((req, res, next) => {
             console.log(`[HTTP] ✅ ${req.method} ${req.path} -> ${res.statusCode} in ${ms}ms (size/enc=${loc})`);
         }
         if (!isAudioPath && !isHealthPath && !isAppPath && ms > 6000) {
-            recordFailure("SLOW_WEBHOOK", `Webhook took ${ms}ms (Twilio limit is 15000ms)`, { callSid, path: req.originalUrl, status: res.statusCode });
+            recordFailure("SLOW_WEBHOOK", `Webhook took ${ms}ms (Twilio limit is 15000ms)`, { callSid, path: req.path, status: res.statusCode });
         }
         if (res.statusCode >= 500) {
-            recordFailure("HTTP_5XX", `Server returned HTTP ${res.statusCode} after ${ms}ms`, { callSid, path: req.originalUrl, status: res.statusCode });
+            recordFailure("HTTP_5XX", `Server returned HTTP ${res.statusCode} after ${ms}ms`, { callSid, path: req.path, status: res.statusCode });
         } else if (res.statusCode >= 400 && req.path !== "/favicon.ico" && !isAppPath) {
-            recordFailure("HTTP_4XX", `Returned HTTP ${res.statusCode} after ${ms}ms`, { callSid, path: req.originalUrl, status: res.statusCode });
+            recordFailure("HTTP_4XX", `Returned HTTP ${res.statusCode} after ${ms}ms`, { callSid, path: req.path, status: res.statusCode });
         }
     });
 
@@ -104,7 +106,7 @@ app.use((req, res, next) => {
             const ms = Date.now() - reqStart;
             console.warn(`[HTTP] ⚠️ CLIENT_ABORT on ${req.method} ${req.path} after ${ms}ms (Call: ${callSid || "none"})`);
             if (isAudioPath || ms > 2000) {
-                recordFailure("CLIENT_ABORT", `Client closed ${req.path} prematurely after ${ms}ms`, { callSid, path: req.originalUrl, detail: `Elapsed=${ms}ms` });
+                recordFailure("CLIENT_ABORT", `Client closed ${req.path} prematurely after ${ms}ms`, { callSid, path: req.path, detail: `Elapsed=${ms}ms` });
             }
         }
     });
@@ -129,18 +131,15 @@ app.get("/health", (req, res) => {
     res.json({
         status: "ok",
         version: "10.1.0",
-        baseUrl: CONFIG.BASE_URL,
-        renderExternalUrl: process.env.RENDER_EXTERNAL_URL || null,
-        youtubeWarp: (({ enabled, healthy, lastError }) => ({ enabled, healthy, lastError }))(getWarpStatus()),
-        ...getFailureSummary(10)
+        startedAt: metrics.startedAt
     });
 });
 
-// Admin auth: compares against ADMIN_SECRET (or TWILIO_AUTH_TOKEN). Disabled if neither is set.
+// Admin auth: compares header x-admin-secret against ADMIN_SECRET (or TWILIO_AUTH_TOKEN). Disabled if neither is set.
 function isAdminRequest(req) {
     const expected = CONFIG.ADMIN_SECRET;
     if (!expected) return false;
-    const provided = String(req.headers["x-admin-secret"] || req.query.secret || "");
+    const provided = String(req.headers["x-admin-secret"] || "");
     const a = crypto.createHash("sha256").update(provided).digest();
     const b = crypto.createHash("sha256").update(expected).digest();
     return crypto.timingSafeEqual(a, b);
@@ -350,6 +349,7 @@ async function startServer() {
         warmupStaticPrompts().catch(() => {});
         warmupWhatsNew().catch(() => {});
         startKeepAlive();
+        startTopHitsAutoUpdater();
         ensureYtDlpBinary().catch((err) => console.warn("[Startup] yt-dlp binary check:", err.message));
         startWarp().catch((err) => console.warn("[Startup] WARP:", err.message)); // YouTube via Cloudflare WARP (falls back to direct)
         startYouTubeWarmup(); // pre-solves YouTube's player challenge in the background (only with cookies)
@@ -358,4 +358,8 @@ async function startServer() {
     });
 }
 
-startServer();
+export { app, isAdminRequest };
+
+if (process.env.VOICEOS_SKIP_AUTOSTART !== "1") {
+    startServer();
+}

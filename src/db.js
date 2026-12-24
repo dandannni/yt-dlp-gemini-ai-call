@@ -47,7 +47,8 @@ export function getDefaultUserData(phone) {
             tts_speed: "+0%",
             podcast_speed: 1.0,
             system_prompt_preset: "default",
-            web_search: "on" // Google Search grounding for AI answers ("on" | "off")
+            web_search: "on", // Google Search grounding for AI answers ("on" | "off")
+            hide_albums_menu: false // Optional setting to hide Main Menu option 7 (Featured Albums)
         },
         updated_at: new Date()
     };
@@ -89,7 +90,7 @@ export function getDatabaseStatus() {
     return { mongoConnected: isMongoConnected };
 }
 
-async function getSystemConfig(id, fallbackDoc = null) {
+export async function getSystemConfig(id, fallbackDoc = null) {
     if (isMongoConnected && systemConfigCollection) {
         try {
             const doc = await systemConfigCollection.findOne({ _id: id });
@@ -104,7 +105,7 @@ async function getSystemConfig(id, fallbackDoc = null) {
     return localCache.system_config[id] || fallbackDoc;
 }
 
-async function setSystemConfig(id, fields) {
+export async function setSystemConfig(id, fields) {
     const doc = { _id: id, ...fields, updatedAt: new Date() };
     localCache.system_config[id] = doc;
     saveLocalDB();
@@ -291,6 +292,7 @@ function ensureUserSettingsDefaults(doc) {
     }
     if (!doc.settings.podcast_speed) doc.settings.podcast_speed = 1.0;
     if (doc.settings.web_search !== "off") doc.settings.web_search = "on";
+    if (typeof doc.settings.hide_albums_menu !== "boolean") doc.settings.hide_albums_menu = false;
 }
 
 // Get user profile

@@ -8,6 +8,7 @@ import {
 } from "../services/tts.js";
 import { getPlayerSession } from "../services/player.js";
 import { searchAndDownloadMusic } from "../services/music.js";
+import { getSpotifyTopHitsTracks } from "../services/topHits.js";
 import { getUser } from "../db.js";
 
 const router = express.Router();
@@ -159,12 +160,21 @@ function getAlbumSession(callSid) {
     return albumSessions.get(callSid);
 }
 
-export function openAlbumById(callSid, albumId) {
+export async function resolveAlbumTracks(album) {
+    if (!album) return [];
+    if (album.id === 5) {
+        const live = await getSpotifyTopHitsTracks().catch(() => null);
+        if (live?.tracks?.length) return [...live.tracks];
+    }
+    return [...(album.tracks || [])];
+}
+
+export async function openAlbumById(callSid, albumId) {
     const selected = FEATURED_ALBUMS.find(a => a.id === albumId);
     if (!selected) return null;
     const session = getAlbumSession(callSid);
     session.albumId = albumId;
-    session.tracks = [...selected.tracks];
+    session.tracks = await resolveAlbumTracks(selected);
     session.trackIndex = 0;
     return selected;
 }
@@ -253,7 +263,7 @@ router.all("/select", async (req, res) => {
     }
 
     session.albumId = albumId;
-    session.tracks = [...selected.tracks];
+    session.tracks = await resolveAlbumTracks(selected);
     session.trackIndex = 0;
 
     console.log(`[Albums] 🎵 [Call: ${req.body.CallSid}] Selected "${selected.title}" (${session.tracks.length} tracks)`);

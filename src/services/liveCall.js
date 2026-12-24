@@ -2,10 +2,11 @@
 // Real-Time Conversation Bridge: Twilio Media Streams <-> Gemini Live API
 // Pure Node.js G.711 mu-law (8kHz) <-> PCM16 (16kHz in / 24kHz out) WebSocket bridge
 // ==============================================================================
+import crypto from "crypto";
 import { WebSocketServer, WebSocket } from "ws";
 import { CONFIG } from "../config.js";
 import { getUser } from "../db.js";
-import { discoverLiveBidiModels, currentDateContext } from "./gemini.js";
+import { discoverLiveBidiModels, currentDateContext, SYSTEM_PRESETS } from "./gemini.js";
 import { recordFailure } from "./logger.js";
 
 // Preferred Live (real-time voice) models, newest first. 2.0 Live models are shut down.
@@ -103,8 +104,43 @@ export function pcm24kToMulaw8k(pcmBuf) {
 function getGeminiVoiceForUser(user) {
     const isEn = user?.settings?.language !== "he";
     const pref = isEn ? user?.settings?.english_voice : user?.settings?.hebrew_voice;
-    if (pref && (pref.includes("Christopher") || pref.includes("Avri"))) return "Puck";
+    if (pref && (pref.includes("Christopher") || pref.includes("Guy") || pref.includes("Avri"))) return "Puck";
     return "Aoede";
+}
+
+function getMediaStreamSecret() {
+    return (CONFIG.TWILIO_AUTH_TOKEN || CONFIG.ADMIN_SECRET || process.env.APP_SESSION_SECRET || "").trim();
+}
+
+export function signMediaStreamToken(callSid = "", caller = "", ts = Date.now()) {
+    const secret = getMediaStreamSecret();
+    if (!secret) return "";
+    return crypto
+        .createHmac("sha256", secret)
+        .update(`${String(callSid)}:${String(caller)}:${String(ts)}`)
+        .digest("hex");
+}
+
+export function verifyMediaStreamUpgrade(reqUrl) {
+    const secret = getMediaStreamSecret();
+    if (!secret) return false;
+    try {
+        const parsed = new URL(reqUrl || "", "http://localhost");
+        const params = parsed.searchParams;
+        const callSid = params.get("callSid") || "";
+        const caller = params.get("caller") || "";
+        const ts = params.get("ts") || "";
+        const token = params.get("token") || "";
+        if (!ts || !token) return false;
+        const ageMs = Math.abs(Date.now() - Number(ts));
+        if (!Number.isFinite(ageMs) || ageMs > 120_000) return false;
+        const expected = signMediaStreamToken(callSid, caller, ts);
+        const a = Buffer.from(token, "utf8");
+        const b = Buffer.from(expected, "utf8");
+        return a.length === b.length && crypto.timingSafeEqual(a, b);
+    } catch (_) {
+        return false;
+    }
 }
 
 /**
@@ -116,6 +152,12 @@ export function attachMediaStreamServer(httpServer) {
     httpServer.on("upgrade", (req, socket, head) => {
         const reqPath = (req.url || "").split("?")[0];
         if (reqPath !== "/media-stream") {
+            socket.destroy();
+            return;
+        }
+        if (!verifyMediaStreamUpgrade(req.url)) {
+            console.warn("[LiveCall] ⛔ Rejected unauthenticated /media-stream WebSocket upgrade");
+            socket.write("HTTP/1.1 403 Forbidden\r\n\r\n");
             socket.destroy();
             return;
         }
@@ -187,7 +229,15 @@ export function attachMediaStreamServer(httpServer) {
                 const searchHint = isEn
                     ? "You have Google Search. For anything that can change (news, weather, scores, prices, schedules, today's events), search before answering. Never claim a knowledge cutoff."
                     : "יש לך גישה לחיפוש Google. לכל דבר שמשתנה (חדשות, מזג אוויר, תוצאות, מחירים, לוחות זמנים, אירועי היום) חפש לפני שאתה עונה. לעולם אל תטען שהידע שלך מוגבל לתאריך מסוים.";
-                const systemPrompt = [basePrompt, currentDateContext(isEn ? "en" : "he"), search ? searchHint : ""]
+                const presetKey = user?.settings?.system_prompt_preset || "default";
+                const personaNote = presetKey !== "default" && SYSTEM_PRESETS[presetKey]
+                    ? `Persona guidance: ${SYSTEM_PRESETS[presetKey]}`
+                    : "";
+                const recentTurns = Array.isArray(user?.chat_history) ? user.chat_history.slice(-6) : [];
+                const recentContext = recentTurns.length > 0
+                    ? `Recent conversation context:\n${recentTurns.map(t => `${t.role === "model" ? "Assistant" : "Caller"}: ${(t.parts || []).map(p => p.text || "").join(" ").slice(0, 180)}`).join("\n")}`
+                    : "";
+                const systemPrompt = [basePrompt, currentDateContext(isEn ? "en" : "he"), search ? searchHint : "", personaNote, recentContext]
                     .filter(Boolean)
                     .join("\n");
 
