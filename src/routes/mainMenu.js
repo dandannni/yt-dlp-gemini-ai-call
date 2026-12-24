@@ -5,6 +5,7 @@ import { gatherSegmentsOrSay, playSegmentsInterruptible, getUserTtsOptions } fro
 import { flushStalePlaybackForCaller } from "../services/player.js";
 import { getResumeCandidate, getResumeOfferText } from "../services/resume.js";
 import { getWhatsNewSegments } from "../services/whatsNew.js";
+import { getMuseBriefingSegments } from "../services/museBriefings.js";
 import { getUser, isCallerVerified, isWhatsNewEnabled } from "../db.js";
 
 const router = express.Router();
@@ -37,7 +38,9 @@ router.all("/twiml", async (req, res) => {
     const hideAlbums = Boolean(user.settings?.hide_albums_menu);
     const whatsNewActive = isWhatsNewEnabled() && user.settings?.whats_new_enabled !== false;
     const whatsNew = whatsNewActive ? await getWhatsNewSegments(req.body.CallSid, user, isEn) : [];
-    const menuPrompt = whatsNew.length > 0
+    const museBriefings = await getMuseBriefingSegments(req.body.CallSid, user, isEn);
+    const hasOpener = whatsNew.length > 0 || museBriefings.length > 0;
+    const menuPrompt = hasOpener
         ? (isEn
             ? (hideAlbums
                 ? "Press 1 for AI Assistant, 2 for Music, 3 for Podcasts, 4 for News, 6 for AI DJ by mood, 0 for Settings, or Pound anytime for voice commands."
@@ -55,6 +58,7 @@ router.all("/twiml", async (req, res) => {
 
     const segments = [
         ...whatsNew,
+        ...museBriefings,
         { text: menuPrompt, voice: isEn ? ttsOpts.english_voice : ttsOpts.hebrew_voice }
     ];
 

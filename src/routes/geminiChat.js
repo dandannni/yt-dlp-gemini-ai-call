@@ -18,6 +18,7 @@ import {
     AVAILABLE_MODELS
 } from "../services/gemini.js";
 import { liveExitTargets, signMediaStreamToken } from "../services/liveCall.js";
+import { addMuseChatTask, isMuseChatEnabled } from "../services/museChat.js";
 import {
     getUser,
     saveChatHistory,
@@ -25,6 +26,7 @@ import {
     saveCurrentChatAsBookmark,
     deleteSavedChat,
     updateUserSettings,
+    isCallerVerified,
     isWhatsNewEnabled,
     setWhatsNewEnabled
 } from "../db.js";
@@ -47,6 +49,23 @@ export function getChatSession(callSid) {
     return chatSessions.get(callSid);
 }
 
+async function promptForMuseMessage(r, user, isEn) {
+    const speakPrompt = isEn
+        ? "Leave a message for Muse after the tone. Press pound when finished. Muse will reply as a briefing on a later call."
+        : "השאר הודעה למיוז לאחר הצפצוף, ולחץ סולמית לסיום. מיוז יענה כעדכון בשיחה הבאה.";
+    await playInterruptible(r, speakPrompt, `${CONFIG.BASE_URL}/chat/muse-record-prompt`, {
+        voice: isEn ? user.settings?.english_voice : user.settings?.hebrew_voice
+    });
+    r.record({
+        action: `${CONFIG.BASE_URL}/chat/muse-process-speech`,
+        method: "POST",
+        maxLength: 300,
+        playBeep: true,
+        timeout: 45,
+        finishOnKey: "#"
+    });
+}
+
 /**
  * Chat Main Menu: /chat/menu
  */
@@ -59,8 +78,8 @@ router.all("/menu", async (req, res) => {
     console.log(`[Chat] 🤖 [Call: ${req.body.CallSid}] Opening Chat Menu (Lang: ${isEn ? "English" : "Hebrew"})`);
 
     const prompt = isEn
-        ? "AI Assistant. Press 1 for a new chat, 2 to continue recent chat, 3 for saved chats, 4 for settings, 5 for live real-time call, Star for main menu."
-        : "שיחה עם בינה מלאכותית: 1 לשיחה חדשה, 2 להמשך שיחה מהיסטוריה, 3 לשיחות שמורות, 4 להגדרות, 5 לשיחה חיה בזמן אמת, כוכבית לתפריט הראשי.";
+        ? "AI Assistant. Press 1 for a new chat, 2 to continue recent chat, 3 for saved chats, 4 for settings, 5 for live real-time call, 7 to leave a message for Muse, Star for main menu."
+        : "שיחה עם בינה מלאכותית: 1 לשיחה חדשה, 2 להמשך שיחה מהיסטוריה, 3 לשיחות שמורות, 4 להגדרות, 5 לשיחה חיה בזמן אמת, 7 להשארת הודעה למיוז, כוכבית לתפריט הראשי.";
 
     await gatherPlayOrSay(
         r,
@@ -176,6 +195,17 @@ router.all("/menu-action", async (req, res) => {
     if (key === "5") {
         // Real-Time Conversation Mode (Twilio Media Streams <-> Gemini Live WebSocket)
         r.redirect(`${CONFIG.BASE_URL}/chat/live-call`);
+        return res.type("text/xml").send(r.toString());
+    }
+
+    if (key === "7") {
+        // Async Muse chat: leave a spoken message; Muse replies later as a briefing.
+        if (!isMuseChatEnabled() || !isCallerVerified(caller)) {
+            r.redirect(`${CONFIG.BASE_URL}/chat/menu`);
+            return res.type("text/xml").send(r.toString());
+        }
+        console.log(`[Chat] 📨 [Call: ${req.body.CallSid}] Leaving async message for Muse`);
+        await promptForMuseMessage(r, user, isEn);
         return res.type("text/xml").send(r.toString());
     }
 
@@ -323,6 +353,175 @@ router.all("/process-speech", async (req, res) => {
         r.redirect(`${CONFIG.BASE_URL}/chat/menu`);
         return res.type("text/xml").send(r.toString());
     }
+});
+
+const museChatQueue = new Map();
+
+async function runMuseMessageAsync(callSid, caller, recordingUrl, initialQueryText, user) {
+    const isEn = user.settings?.language !== "he";
+    museChatQueue.set(callSid, { status: "pending", startTime: Date.now() });
+
+    try {
+        let queryText = initialQueryText || null;
+        if (!queryText && recordingUrl) {
+            const audioPayload = await downloadTwilioAudio(recordingUrl);
+            if (audioPayload) {
+                // Transcription only: the reply itself comes from Muse, not Gemini.
+                queryText = await transcribeAudio(audioPayload.data, audioPayload.mimeType, user.settings?.model);
+                if (!queryText) {
+                    const intentData = await analyzeAudioIntent(audioPayload.data, user.settings?.model, audioPayload.mimeType);
+                    if (intentData?.query) queryText = intentData.query;
+                }
+            }
+        }
+
+        if (!queryText) {
+            recordFailure("MUSE_CHAT_ASR", "Could not transcribe Muse message recording", {
+                callSid,
+                path: "/chat/muse-process-speech"
+            });
+            museChatQueue.set(callSid, { status: "no_speech", startTime: Date.now() });
+            return;
+        }
+
+        const task = await addMuseChatTask({
+            caller,
+            callSid,
+            language: isEn ? "en" : "he",
+            text: queryText
+        });
+        console.log(`[Chat] 📨 [Call: ${callSid}] Saved async Muse message ${task.id}`);
+        museChatQueue.set(callSid, { status: "done", startTime: Date.now(), taskId: task.id });
+    } catch (err) {
+        console.error(`[Chat] ❌ Async Muse message error:`, err.message);
+        recordFailure("MUSE_CHAT", err.message, { callSid, path: "/chat/muse-process-speech" });
+        museChatQueue.set(callSid, { status: "error", startTime: Date.now() });
+    }
+}
+
+router.all("/muse-record-prompt", (req, res) => {
+    const r = new VoiceResponse();
+    if (req.body.Digits === "*") {
+        r.redirect(`${CONFIG.BASE_URL}/chat/menu`);
+        return res.type("text/xml").send(r.toString());
+    }
+    r.record({
+        action: `${CONFIG.BASE_URL}/chat/muse-process-speech`,
+        method: "POST",
+        maxLength: 300,
+        playBeep: true,
+        timeout: 45,
+        finishOnKey: "#"
+    });
+    res.type("text/xml").send(r.toString());
+});
+
+router.all("/muse-process-speech", async (req, res) => {
+    const r = new VoiceResponse();
+    const caller = req.body.From;
+    const callSid = req.body.CallSid;
+
+    if (!isMuseChatEnabled() || !isCallerVerified(caller)) {
+        r.reject();
+        return res.type("text/xml").send(r.toString());
+    }
+    if (req.body.Digits === "*") {
+        r.redirect(`${CONFIG.BASE_URL}/chat/menu`);
+        return res.type("text/xml").send(r.toString());
+    }
+
+    const user = await getUser(caller);
+    runMuseMessageAsync(
+        callSid,
+        caller,
+        req.body.RecordingUrl,
+        req.body.SpeechResult || req.body.TranscriptionText || null,
+        user
+    );
+    r.redirect(`${CONFIG.BASE_URL}/chat/muse-wait-loop`);
+    res.type("text/xml").send(r.toString());
+});
+
+router.all("/muse-wait-loop", async (req, res) => {
+    const r = new VoiceResponse();
+    const callSid = req.body.CallSid;
+    const caller = req.body.From;
+    const user = await getUser(caller);
+    const isEn = user.settings?.language !== "he";
+    const ttsOpts = getUserTtsOptions(user);
+    const task = museChatQueue.get(callSid);
+
+    if (!task) {
+        r.redirect(`${CONFIG.BASE_URL}/chat/menu`);
+        return res.type("text/xml").send(r.toString());
+    }
+
+    for (let i = 0; i < 20; i++) {
+        if (task.status !== "pending") break;
+        await new Promise(resolve => setTimeout(resolve, 250));
+    }
+
+    if (task.status === "done") {
+        museChatQueue.delete(callSid);
+        const donePrompt = isEn
+            ? "Got it. I saved your message for Muse. Muse will reply as a briefing on a later call. Press 7 to send another message, Star for the AI menu."
+            : "קיבלתי. שמרתי את ההודעה למיוז. מיוז יענה כעדכון בשיחה הבאה. לחץ 7 להודעה נוספת, כוכבית לתפריט הבינה המלאכותית.";
+        await gatherPlayOrSay(
+            r,
+            donePrompt,
+            `${CONFIG.BASE_URL}/chat/muse-after-action`,
+            1,
+            8,
+            { voice: isEn ? user.settings?.english_voice : user.settings?.hebrew_voice }
+        );
+        r.redirect(`${CONFIG.BASE_URL}/chat/menu`);
+        return res.type("text/xml").send(r.toString());
+    }
+
+    if (task.status === "no_speech") {
+        museChatQueue.delete(callSid);
+        const retryPrompt = isEn
+            ? "Could not understand speech. Leave a message for Muse after the tone, and press pound when finished."
+            : "לא הצלחתי לזהות דיבור. השאר הודעה למיוז לאחר הצפצוף, ולסיום לחץ סולמית.";
+        await playInterruptible(r, retryPrompt, `${CONFIG.BASE_URL}/chat/muse-record-prompt`, ttsOpts);
+        r.record({
+            action: `${CONFIG.BASE_URL}/chat/muse-process-speech`,
+            method: "POST",
+            maxLength: 300,
+            playBeep: true,
+            timeout: 45,
+            finishOnKey: "#"
+        });
+        return res.type("text/xml").send(r.toString());
+    }
+
+    if (task.status === "error" || (Date.now() - task.startTime > 35000)) {
+        museChatQueue.delete(callSid);
+        const errMsg = isEn
+            ? "I could not save your message for Muse. Please try again."
+            : "לא הצלחתי לשמור את ההודעה למיוז. אנא נסה שוב.";
+        await playInterruptible(r, errMsg, `${CONFIG.BASE_URL}/chat/menu`, ttsOpts);
+        r.redirect(`${CONFIG.BASE_URL}/chat/menu`);
+        return res.type("text/xml").send(r.toString());
+    }
+
+    r.pause({ length: 1 });
+    r.redirect(`${CONFIG.BASE_URL}/chat/muse-wait-loop`);
+    res.type("text/xml").send(r.toString());
+});
+
+router.all("/muse-after-action", async (req, res) => {
+    const r = new VoiceResponse();
+    const caller = req.body.From;
+    const user = await getUser(caller);
+    const isEn = user.settings?.language !== "he";
+
+    if (req.body.Digits === "7" && isMuseChatEnabled() && isCallerVerified(caller)) {
+        await promptForMuseMessage(r, user, isEn);
+        return res.type("text/xml").send(r.toString());
+    }
+    r.redirect(`${CONFIG.BASE_URL}/chat/menu`);
+    res.type("text/xml").send(r.toString());
 });
 
 /**
