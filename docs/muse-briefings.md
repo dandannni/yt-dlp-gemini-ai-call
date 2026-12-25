@@ -110,3 +110,11 @@ returned only through the authenticated admin API.
 3. **Voice chat:** a live in-call Muse conversation needs a real supported
    integration path. Until then, Gemini chat remains Gemini chat rather than
    pretending to be Muse.
+
+## Music history (read-only)
+
+Daniel approved Muse reading his music history so briefings and recommendations
+can match his taste. `GET /admin/muse-music-history` with the same
+`x-admin-secret` header returns each verified caller's `music_history`,
+`likes`, and `playlists` (phone numbers are masked to the last 4 digits).
+It is read-only and changes nothing.

@@ -4,6 +4,7 @@
 import crypto from "crypto";
 import express from "express";
 import { CONFIG } from "../config.js";
+import { getUser, getVerifiedCallers, loadVerifiedCallers } from "../db.js";
 import {
     addMuseBriefing,
     isMuseBriefingsEnabled,
@@ -112,6 +113,27 @@ router.delete("/admin/muse-chat/tasks/:id", requireAdmin, async (req, res) => {
         return res.json({ removed: true });
     } catch (error) {
         return res.status(500).json({ error: error.message });
+    }
+});
+
+// Read-only music history for Muse (Daniel approved this access).
+router.get("/admin/muse-music-history", requireAdmin, async (req, res) => {
+    try {
+        let callers = getVerifiedCallers();
+        if (!callers.length) callers = await loadVerifiedCallers();
+        const users = [];
+        for (const phone of callers) {
+            const user = await getUser(phone);
+            users.push({
+                phoneLast4: String(phone).slice(-4),
+                music_history: Array.isArray(user.music_history) ? user.music_history : [],
+                likes: Array.isArray(user.likes) ? user.likes : [],
+                playlists: user.playlists && typeof user.playlists === "object" ? user.playlists : {}
+            });
+        }
+        res.json({ users });
+    } catch (error) {
+        res.status(500).json({ error: error.message });
     }
 });
 
