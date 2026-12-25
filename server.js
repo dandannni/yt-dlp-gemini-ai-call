@@ -45,6 +45,7 @@ import voiceCommandRoutes from "./src/routes/voiceCommandRoutes.js";
 import youtubeRoutes from "./src/routes/youtubeRoutes.js";
 import appRoutes from "./src/routes/appRoutes.js";
 import resumeRoutes from "./src/routes/resumeRoutes.js";
+import museBriefingRoutes from "./src/routes/museBriefingRoutes.js";
 import { serveHugeEpisode, HUGE_AUDIO_ROUTE } from "./src/services/hugeAudio.js";
 
 const app = express();
@@ -287,6 +288,7 @@ app.all("/player-continue", handlePlayerContinue); // next song piece while the 
 // ------------------------------------------------------------------------------
 // Mount Modular IVR Subsystems
 // ------------------------------------------------------------------------------
+app.use("/", museBriefingRoutes);          // /admin/muse-briefings (authenticated Muse briefing inbox)
 app.use("/", mainMenuRoutes);              // /twiml, /main-menu-router
 app.use("/chat", geminiChatRoutes);        // /chat/menu, /chat/process-speech, /chat/settings...
 app.use("/music", musicRoutes);            // /music/menu, /music/process-search, /music/browse...

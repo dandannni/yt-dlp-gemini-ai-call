@@ -48,7 +48,8 @@ export function getDefaultUserData(phone) {
             podcast_speed: 1.0,
             system_prompt_preset: "default",
             web_search: "on", // Google Search grounding for AI answers ("on" | "off")
-            hide_albums_menu: false // Optional setting to hide Main Menu option 7 (Featured Albums)
+            hide_albums_menu: false, // Optional setting to hide Main Menu option 7 (Featured Albums)
+            muse_briefings_enabled: true // Play pending Muse briefings once when calling in
         },
         updated_at: new Date()
     };
@@ -293,6 +294,7 @@ function ensureUserSettingsDefaults(doc) {
     if (!doc.settings.podcast_speed) doc.settings.podcast_speed = 1.0;
     if (doc.settings.web_search !== "off") doc.settings.web_search = "on";
     if (typeof doc.settings.hide_albums_menu !== "boolean") doc.settings.hide_albums_menu = false;
+    if (typeof doc.settings.muse_briefings_enabled !== "boolean") doc.settings.muse_briefings_enabled = true;
 }
 
 // Get user profile
